@@ -12,12 +12,14 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    and_,
     create_engine,
     func,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
+    foreign,
     mapped_column,
     relationship,
     sessionmaker,
@@ -33,17 +35,12 @@ class Base(DeclarativeBase):
     pass
 
 
-class ImageCategory(str, enum.Enum):
+class ImageType(str, enum.Enum):
     avatar = "avatar"
     passport = "passport"
     sub_passport = "sub_passport"
     driver_license = "driver_license"
     car_photo = "car_photo"
-
-
-class ImageObjectType(str, enum.Enum):
-    car = "car"
-    tenant = "tenant"
 
 
 class CarStatus(str, enum.Enum):
@@ -71,8 +68,7 @@ class Image(Base):
         id (int): Primary key.
         path (str): Relative or absolute storage path to the image file.
         object_id (int): Identifier of the linked domain entity.
-        object_type (ImageObjectType): Discriminator indicating the linked entity type.
-        category (ImageCategory): Functional category of the image.
+        type (ImageObjectType): Image type.
     """
 
     __tablename__ = "images"
@@ -80,8 +76,7 @@ class Image(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     path: Mapped[str] = mapped_column(String(300))
     object_id: Mapped[int] = mapped_column(Integer)
-    object_type: Mapped[ImageObjectType] = mapped_column(Enum(ImageObjectType))
-    category: Mapped[ImageCategory] = mapped_column(Enum(ImageCategory), nullable=False)
+    type: Mapped[ImageType] = mapped_column(Enum(ImageType), nullable=False)
 
 
 class Car(Base):
@@ -123,7 +118,7 @@ class Car(Base):
     # Polymorphic join without an explicit foreign key constraint to keep the images table generic
     images: Mapped[list["Image"]] = relationship(
         "Image",
-        primaryjoin="and_(Car.id==Image.object_id, Image.object_type=='car')",
+        primaryjoin="and_(Car.id==Image.object_id, Image.type=='car_photo')",
         foreign_keys=[Image.object_id],
         viewonly=True,
     )
@@ -154,31 +149,43 @@ class Tenant(Base):
     phone_number: Mapped[str] = mapped_column(String(20))
     debt_sum: Mapped[Decimal] = mapped_column(DECIMAL, default=Decimal(0))
 
-    # Use explicit string interpolation in primaryjoin to filter by category and enforce 1-to-1 semantics
+    # Use explicit string interpolation in primaryjoin to filter by type.
     avatar: Mapped["Image"] = relationship(
         "Image",
-        primaryjoin=f"and_(Tenant.id==Image.object_id, Image.object_type=='tenant', Image.category=='{ImageCategory.avatar}')",
+        primaryjoin=lambda: and_(
+            Tenant.id == foreign(Image.object_id),
+            Image.type == ImageType.avatar,
+        ),
         foreign_keys=[Image.object_id],
         uselist=False,
         viewonly=True,
     )
     passport: Mapped["Image"] = relationship(
         "Image",
-        primaryjoin=f"and_(Tenant.id==Image.object_id, Image.object_type=='tenant', Image.category=='{ImageCategory.passport}')",
+        primaryjoin=lambda: and_(
+            Tenant.id == foreign(Image.object_id),
+            Image.type == ImageType.passport,
+        ),
         foreign_keys=[Image.object_id],
         uselist=False,
         viewonly=True,
     )
     sub_passport: Mapped["Image"] = relationship(
         "Image",
-        primaryjoin=f"and_(Tenant.id==Image.object_id, Image.object_type=='tenant', Image.category=='{ImageCategory.sub_passport}')",
+        primaryjoin=lambda: and_(
+            Tenant.id == foreign(Image.object_id),
+            Image.type == ImageType.sub_passport,
+        ),
         foreign_keys=[Image.object_id],
         uselist=False,
         viewonly=True,
     )
     driver_license: Mapped["Image"] = relationship(
         "Image",
-        primaryjoin=f"and_(Tenant.id==Image.object_id, Image.object_type=='tenant', Image.category=='{ImageCategory.driver_license}')",
+        primaryjoin=lambda: and_(
+            Tenant.id == foreign(Image.object_id),
+            Image.type == ImageType.driver_license,
+        ),
         foreign_keys=[Image.object_id],
         uselist=False,
         viewonly=True,

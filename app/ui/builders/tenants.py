@@ -120,20 +120,19 @@ class TenantBuilder(Builder):
 
             logger.info(f"New TENANT created. ID: {new_tenant.id}")
 
-            for img_category in [
+            for img_type in [
                 "avatar",
                 "passport",
                 "sub_passport",
                 "driver_license",
             ]:
-                img_path = paths.get(img_category)
+                img_path = paths.get(img_type)
 
                 if img_path:
                     await self.connector.save_image(
                         image_path=img_path,
                         object_id=new_tenant.id,
-                        object_type="tenant",
-                        category=img_category,
+                        img_type=img_type,
                     )
 
             self.get_complete_snack_bar()
@@ -246,14 +245,10 @@ class TenantBuilder(Builder):
             )
 
         # --- 1. Аватар (если нет — блок пустой) ---
-        avatar_img = getattr(tenant, "avatar", None)
 
-        if avatar_img:
+        if tenant.avatar:
             avatar_control = ft.Container(
-                content=ft.CircleAvatar(
-                    foreground_image_src=avatar_img.path,
-                    radius=55,
-                ),
+                ft.CircleAvatar(foreground_image_src=tenant.avatar.path, radius=55),
                 alignment=ft.Alignment.CENTER,
                 margin=ft.Margin.only(top=10, bottom=15),
             )
@@ -262,12 +257,6 @@ class TenantBuilder(Builder):
 
         # --- 2. Документы и полноэкранная галерея ---
         doc_images = []
-        if hasattr(tenant, "images"):
-            doc_images = [
-                img
-                for img in tenant.images
-                if img != avatar_img and getattr(img, "category", "") != "avatar"
-            ]
 
         current_index = [0]
         gallery_img = ft.Image(
@@ -496,6 +485,7 @@ class TenantBuilder(Builder):
         tenant_info_card = ft.Container(
             content=ft.Column(
                 [
+                    avatar_control,
                     ft.Text(
                         tenant.name,
                         size=22,
@@ -638,7 +628,6 @@ class TenantBuilder(Builder):
                 ft.Container(
                     content=ft.Column(
                         [
-                            avatar_control,
                             tenant_info_card,
                             documents_block,
                             active_rental_btn,

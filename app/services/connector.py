@@ -6,8 +6,7 @@ from pathlib import Path
 from core.config import config
 from core.models import (
     Image,
-    ImageCategory,
-    ImageObjectType,
+    ImageType,
     Payment,
     PaymentType,
     session_factory,
@@ -49,12 +48,11 @@ class Connector:
         self,
         image_path: str,
         object_id: int,
-        object_type: ImageObjectType,
-        category: ImageCategory,
+        img_type: ImageType,
     ) -> str:
         """Настоящий неблокирующий асинхронный метод для Flet."""
         try:
-            subdir = IMAGE_SUBDIRS.get(category, "other")
+            subdir = IMAGE_SUBDIRS.get(img_type, "other")
 
             unique = uuid.uuid4().hex[:8]
             file_name = f"{object_id}_{unique}.jpg"
@@ -62,16 +60,15 @@ class Connector:
 
         except Exception:
             logger.exception(
-                f"An error occurred while saving the image for {object_type} {object_id}."
+                f"An error occurred while saving the image for {img_type} {object_id}."
             )
             return ""
 
         await asyncio.to_thread(self._process_and_save, image_path, dst_path)
         with session_factory() as db:
             new_image = Image(
-                object_type=object_type,
+                type=img_type,
                 object_id=object_id,
-                category=category,
                 path=dst_path,
             )
             db.add(new_image)

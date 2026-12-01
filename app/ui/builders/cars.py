@@ -126,8 +126,7 @@ class CarBuilder(Builder):
                 await self.connector.save_image(
                     image_path=image_path,
                     object_id=new_car.id,
-                    object_type="car",
-                    category="car_photo",
+                    img_type="car_photo",
                 )
 
             self.get_complete_snack_bar()
