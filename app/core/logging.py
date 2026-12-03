@@ -13,14 +13,16 @@ def setup_logging() -> None:
 
     file_handler = RotatingFileHandler(
         filename=log_file,
-        maxBytes=5 * 1024 * 1024,
-        backupCount=3,
+        maxBytes=2 * 1024 * 1024,
+        backupCount=2,
         encoding="utf-8",
     )
 
-    formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+    formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] [%(name)s:%(lineno)d] - %(message)s"
+    )
     file_handler.setFormatter(formatter)
 
     logger = logging.getLogger()
-    logger.setLevel(logging.ERROR)
+    logger.setLevel(logging.INFO)
     logger.addHandler(file_handler)

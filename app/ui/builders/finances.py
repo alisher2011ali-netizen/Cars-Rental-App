@@ -6,7 +6,7 @@ from services.localization import localization
 from sqlalchemy import select
 from ui.builders.base import Builder
 
-logger = logging.getLogger()
+logger = logging.getLogger(__name__)
 
 
 class FinanceBuilder(Builder):

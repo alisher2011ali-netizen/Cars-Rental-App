@@ -36,11 +36,10 @@ class Base(DeclarativeBase):
 
 
 class ImageType(str, enum.Enum):
-    avatar = "avatar"
-    passport = "passport"
-    sub_passport = "sub_passport"
-    driver_license = "driver_license"
+    tenant_avatar = "tenant_avatar"
+    tenant_doc = "tenant_doc"
     car_photo = "car_photo"
+    car_doc = "car_doc"
 
 
 class CarStatus(str, enum.Enum):
@@ -94,7 +93,7 @@ class Car(Base):
         created_at (datetime): Timestamp when the record was created.
         updated_at (datetime | None): Timestamp when the record was last modified.
         rentals (list[Rental]): Leases associated with this vehicle.
-        images (list[Image]): Read-only polymorphic collection of vehicle photos.
+        images (list[Image]): Read-only collection of vehicle photos.
     """
 
     __tablename__ = "cars"
@@ -118,7 +117,18 @@ class Car(Base):
     # Polymorphic join without an explicit foreign key constraint to keep the images table generic
     images: Mapped[list["Image"]] = relationship(
         "Image",
-        primaryjoin="and_(Car.id==Image.object_id, Image.type=='car_photo')",
+        primaryjoin=lambda: and_(
+            Car.id == foreign(Image.object_id),
+            Image.type == ImageType.car_photo,
+        ),
+        foreign_keys=[Image.object_id],
+        viewonly=True,
+    )
+    docs: Mapped[list["Image"]] = relationship(
+        primaryjoin=lambda: and_(
+            Car.id == foreign(Image.object_id),
+            Image.type == ImageType.car_doc,
+        ),
         foreign_keys=[Image.object_id],
         viewonly=True,
     )
@@ -133,9 +143,7 @@ class Tenant(Base):
         phone_number (str): Primary contact phone number.
         debt_sum (Decimal): Outstanding debt balance.
         avatar (Image): Read-only reference to the tenant's profile avatar.
-        passport (Image): Read-only reference to the tenant's primary passport page.
-        sub_passport (Image): Read-only reference to the secondary passport/registration page.
-        driver_license (Image): Read-only reference to the driver's license image.
+        docs (list[Image]): Read-only reference to the tenant's documents.
         created_at (datetime): Timestamp when the record was created.
         updated_at (datetime | None): Timestamp when the record was last modified.
         rentals (list[Rental]): Leases associated with the tenant.
@@ -154,40 +162,19 @@ class Tenant(Base):
         "Image",
         primaryjoin=lambda: and_(
             Tenant.id == foreign(Image.object_id),
-            Image.type == ImageType.avatar,
+            Image.type == ImageType.tenant_avatar,
         ),
         foreign_keys=[Image.object_id],
         uselist=False,
         viewonly=True,
     )
-    passport: Mapped["Image"] = relationship(
+    docs: Mapped[list["Image"]] = relationship(
         "Image",
         primaryjoin=lambda: and_(
             Tenant.id == foreign(Image.object_id),
-            Image.type == ImageType.passport,
+            Image.type == ImageType.tenant_doc,
         ),
         foreign_keys=[Image.object_id],
-        uselist=False,
-        viewonly=True,
-    )
-    sub_passport: Mapped["Image"] = relationship(
-        "Image",
-        primaryjoin=lambda: and_(
-            Tenant.id == foreign(Image.object_id),
-            Image.type == ImageType.sub_passport,
-        ),
-        foreign_keys=[Image.object_id],
-        uselist=False,
-        viewonly=True,
-    )
-    driver_license: Mapped["Image"] = relationship(
-        "Image",
-        primaryjoin=lambda: and_(
-            Tenant.id == foreign(Image.object_id),
-            Image.type == ImageType.driver_license,
-        ),
-        foreign_keys=[Image.object_id],
-        uselist=False,
         viewonly=True,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

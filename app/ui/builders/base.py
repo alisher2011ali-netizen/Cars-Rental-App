@@ -352,8 +352,8 @@ class Builder:
             snack = ft.SnackBar(ft.Text(localization.copied), open=True)
             self.page.overlay.append(snack)
 
-        if not getattr(tenant, "avatar", None):
-            first_letter = tenant.name[0].upper() if tenant.name else "?"
+        if not tenant.avatar:
+            first_letter = tenant.name[0].upper()
             avatar = ft.CircleAvatar(
                 content=ft.Text(
                     first_letter,

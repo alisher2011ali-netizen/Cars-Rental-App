@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 from ui.builders.base import Builder
 
-logger = logging.getLogger()
+logger = logging.getLogger(__name__)
 
 
 class CarBuilder(Builder):

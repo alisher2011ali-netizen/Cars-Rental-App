@@ -1,7 +1,5 @@
 import logging
-from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
-from typing import Any
 
 import flet as ft
 from core.models import Tenant, session_factory
@@ -10,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 from ui.builders.base import Builder
 
-logger = logging.getLogger()
+logger = logging.getLogger(__name__)
 
 
 class TenantBuilder(Builder):
@@ -72,38 +70,36 @@ class TenantBuilder(Builder):
 
     def build_add_tenant_view(self) -> ft.View:
         """Build the tenant adding view."""
-        paths = {
-            "avatar": None,
-            "passport": None,
-            "sub_passport": None,
-            "driver_license": None,
-        }
+        avatar_path = None
+        doc_paths = []
 
         avatar_picker = ft.FilePicker()
-        passport_picker = ft.FilePicker()
-        sub_passport_picker = ft.FilePicker()
-        driver_license_picker = ft.FilePicker()
+        docs_picker = ft.FilePicker()
 
-        def make_picker_callback(
-            picker: ft.FilePicker, path_key: str
-        ) -> Callable[[ft.ControlEvent], Coroutine[Any, Any, None]]:
-            async def callback(e: ft.ControlEvent) -> None:
-                files = await picker.pick_files(
-                    allow_multiple=False, file_type=ft.FilePickerFileType.IMAGE
-                )
-                if files:
-                    paths[path_key] = files[0].path
-
-            return callback
-
-        pick_avatar_click = make_picker_callback(avatar_picker, "avatar")
-        pick_passport_click = make_picker_callback(passport_picker, "passport")
-        pick_sub_passport_click = make_picker_callback(
-            sub_passport_picker, "sub_passport"
+        # 1. Выносим CircleAvatar в переменную (можно добавить иконку-заглушку по умолчанию)
+        avatar_preview = ft.CircleAvatar(
+            radius=40,
+            content=ft.Icon(ft.Icons.ADD_A_PHOTO),
         )
-        pick_driver_license_click = make_picker_callback(
-            driver_license_picker, "driver_license"
-        )
+
+        async def pick_avatar_click(e: ft.ControlEvent) -> None:
+            files = await avatar_picker.pick_files(
+                allow_multiple=False, file_type=ft.FilePickerFileType.IMAGE
+            )
+            if files:
+                nonlocal avatar_path
+                avatar_path = files[0].path
+                avatar_preview.foreground_image_src = avatar_path
+                avatar_preview.content = None  # Убираем иконку-заглушку
+                avatar_preview.update()
+
+        async def pick_docs_click(e: ft.ControlEvent) -> None:
+            files = await docs_picker.pick_files(
+                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
+            )
+            if files:
+                for file in files:
+                    doc_paths.append(file.path)
 
         async def save_tenant(e: ft.ControlEvent | None = None) -> None:
             with session_factory() as db:
@@ -120,27 +116,25 @@ class TenantBuilder(Builder):
 
             logger.info(f"New TENANT created. ID: {new_tenant.id}")
 
-            for img_type in [
-                "avatar",
-                "passport",
-                "sub_passport",
-                "driver_license",
-            ]:
-                img_path = paths.get(img_type)
-
-                if img_path:
+            if avatar_path:
+                await self.connector.save_image(
+                    image_path=avatar_path,
+                    object_id=new_tenant.id,
+                    img_type="tenant_avatar",
+                )
+            if doc_paths:
+                for path in doc_paths:
                     await self.connector.save_image(
-                        image_path=img_path,
-                        object_id=new_tenant.id,
-                        img_type=img_type,
+                        image_path=path, object_id=new_tenant.id, img_type="tenant_doc"
                     )
 
             self.get_complete_snack_bar()
             await self.page.push_route("/tenants")
 
+        # 3. Передаем avatar_preview в кнопку
         upload_avatar = ft.Column(
             [
-                ft.IconButton(ft.CircleAvatar(radius=40), on_click=pick_avatar_click),
+                ft.IconButton(avatar_preview, on_click=pick_avatar_click),
                 ft.Text(
                     "Загрузить аватар",
                     size=14,
@@ -149,7 +143,6 @@ class TenantBuilder(Builder):
             spacing=5,
         )
         name_input = ft.TextField(label=localization.fullname, width=300)
-
         phone_input = ft.TextField(label=localization.phone, width=300)
         debt_sum_input = ft.TextField(label=localization.debt_in_total, width=300)
 
@@ -163,24 +156,6 @@ class TenantBuilder(Builder):
                     name_input,
                     phone_input,
                     debt_sum_input,
-                    ft.TextButton(
-                        localization.upload_passport,
-                        icon=ft.Icons.UPLOAD_FILE,
-                        on_click=pick_passport_click,
-                        margin=5,
-                    ),
-                    ft.TextButton(
-                        localization.upload_subpassport,
-                        icon=ft.Icons.UPLOAD_FILE,
-                        on_click=pick_sub_passport_click,
-                        margin=5,
-                    ),
-                    ft.TextButton(
-                        localization.upload_driver_license,
-                        icon=ft.Icons.UPLOAD_FILE,
-                        on_click=pick_driver_license_click,
-                        margin=5,
-                    ),
                     ft.Button(
                         localization.save,
                         icon=ft.Icons.SAVE,
@@ -210,9 +185,7 @@ class TenantBuilder(Builder):
                 .where(Tenant.id == tenant_id)
                 .options(
                     joinedload(Tenant.avatar),
-                    joinedload(Tenant.passport),
-                    joinedload(Tenant.sub_passport),
-                    joinedload(Tenant.driver_license),
+                    joinedload(Tenant.docs),
                     joinedload(Tenant.rentals),
                 )
             )

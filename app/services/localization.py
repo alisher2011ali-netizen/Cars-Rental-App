@@ -3,7 +3,7 @@ import logging
 import os
 from typing import Any
 
-logger = logging.getLogger()
+logger = logging.getLogger(__name__)
 
 
 class Localization:

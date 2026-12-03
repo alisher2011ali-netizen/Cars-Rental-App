@@ -16,11 +16,10 @@ from PIL import Image as PILImage
 from PIL import ImageOps
 
 IMAGE_SUBDIRS: dict[str, str] = {
-    "car_photo": "cars",
-    "avatar": "tenants/avatars",
-    "passport": "tenants/passports",
-    "sub_passport": "tenants/sub_passports",
-    "driver_license": "tenants/driver_licenses",
+    "car_photo": "cars/photos",
+    "car_doc": "cars/docs",
+    "tenant_avatar": "tenants/avatars",
+    "tenant_doc": "tenant/docs",
 }
 
 logger = logging.getLogger(__name__)
@@ -73,6 +72,8 @@ class Connector:
             )
             db.add(new_image)
             db.commit()
+            db.refresh(new_image)
+        logger.info(f"New IMAGE created. ID: {new_image.id}")
         return dst_path
 
     def save_statement(self, file_path: str) -> bool:
