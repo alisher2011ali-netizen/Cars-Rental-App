@@ -93,15 +93,13 @@ class TenantBuilder(Builder):
                 avatar_preview.content = None  # Убираем иконку-заглушку
                 avatar_preview.update()
 
-        async def pick_docs_click(e: ft.ControlEvent) -> None:
-            files = await docs_picker.pick_files(
-                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
-            )
-            if files:
-                for file in files:
-                    doc_paths.append(file.path)
+        async def save_tenant(e) -> None:
+            if not name_input.value.strip():
+                error_text.value = "ИМЯ ДОЛЖНО БЫТЬ ОБЯЗАТЕЛЬНО."
+                error_text.visible = True
+                self.page.update(error_text)
+                return
 
-        async def save_tenant(e: ft.ControlEvent | None = None) -> None:
             with session_factory() as db:
                 new_tenant = Tenant(
                     name=name_input.value.strip(),
@@ -131,6 +129,143 @@ class TenantBuilder(Builder):
             self.get_complete_snack_bar()
             await self.page.push_route("/tenants")
 
+        current_index = [0]
+
+        gallery_img = ft.Image(
+            src=doc_paths or None,
+            fit=ft.BoxFit.CONTAIN,
+            expand=True,
+        )
+        gallery_counter = ft.Text(
+            size=16, color=ft.Colors.PRIMARY, weight=ft.FontWeight.BOLD
+        )
+
+        def update_gallery() -> None:
+            if doc_paths:
+                gallery_img.src = doc_paths[current_index[0]]
+                gallery_counter.value = f"{current_index[0] + 1} / {len(doc_paths)}"
+                gallery_img.update()
+                gallery_counter.update()
+
+        def close_gallery(e: ft.ControlEvent) -> None:
+            gallery_overlay.visible = False
+            self.page.update()
+
+        def next_img(e: ft.ControlEvent) -> None:
+            if current_index[0] < len(doc_paths) - 1:
+                current_index[0] += 1
+                update_gallery()
+
+        def prev_img(e: ft.ControlEvent) -> None:
+            if current_index[0] > 0:
+                current_index[0] -= 1
+                update_gallery()
+
+        def delete_img(e: ft.ControlEvent) -> None:
+            close_gallery(e)
+            # TODO: delete image
+
+        gallery_overlay = ft.Container(
+            content=ft.Stack(
+                [
+                    ft.Container(
+                        content=gallery_img,
+                        alignment=ft.Alignment.CENTER,
+                        on_click=close_gallery,
+                        expand=True,
+                    ),
+                    ft.Container(
+                        content=ft.IconButton(
+                            ft.Icons.DELETE,
+                            icon_color=ft.Colors.WHITE,
+                            on_click=delete_img,
+                        ),
+                        bgcolor=ft.Colors.with_opacity(0.8, ft.Colors.RED),
+                        border_radius=8,
+                        top=20,
+                        right=20,
+                    ),
+                    ft.Container(
+                        content=ft.IconButton(
+                            ft.Icons.CLOSE,
+                            icon_color=ft.Colors.BLACK_45,
+                            on_click=close_gallery,
+                        ),
+                        bgcolor=ft.Colors.SECONDARY_FIXED,
+                        border_radius=8,
+                        top=20,
+                        left=20,
+                    ),
+                    ft.Row(
+                        [
+                            ft.IconButton(
+                                ft.Icons.ARROW_BACK,
+                                icon_color=ft.Colors.BLACK_45,
+                                bgcolor=ft.Colors.SECONDARY_FIXED,
+                                on_click=prev_img,
+                            ),
+                            gallery_counter,  # Убедитесь, что у текста здесь тоже color=ft.Colors.ON_SURFACE
+                            ft.IconButton(
+                                ft.Icons.ARROW_FORWARD,
+                                icon_color=ft.Colors.BLACK_45,
+                                bgcolor=ft.Colors.SECONDARY_FIXED,
+                                on_click=next_img,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        bottom=40,
+                        left=20,
+                        right=20,
+                    ),
+                ],
+                expand=True,
+            ),
+            bgcolor=ft.Colors.with_opacity(
+                0.92, ft.Colors.SURFACE
+            ),  # Темный фон галереи
+            visible=False,
+            expand=True,
+            left=0,
+            top=0,
+            right=0,
+            bottom=0,
+        )
+
+        # Attach overlay only once to prevent duplicate controls accumulation in the root page tree
+        if gallery_overlay not in self.page.overlay:
+            self.page.overlay.append(gallery_overlay)
+
+        def open_gallery(e: ft.ControlEvent, index: int) -> None:
+            """Display the modal gallery."""
+            if not doc_paths:
+                return
+            current_index[0] = index
+            update_gallery()
+            gallery_overlay.visible = True
+            self.page.update()
+
+        async def pick_docs_click(e: ft.ControlEvent) -> None:
+            files = await docs_picker.pick_files(
+                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
+            )
+            if files:
+                for i, file in enumerate(files):
+                    doc_paths.append(file.path)
+                    docs_row.controls.append(
+                        ft.GestureDetector(
+                            content=ft.Image(
+                                src=file.path,
+                                width=200,
+                                height=150,
+                                fit=ft.BoxFit.COVER,
+                                border_radius=8,
+                                tooltip="Убрать документ",
+                            ),
+                            on_tap=lambda e, idx=i: open_gallery(e, idx),
+                        ),
+                    )
+                    docs_row.update()
+
         # 3. Передаем avatar_preview в кнопку
         upload_avatar = ft.Column(
             [
@@ -143,8 +278,12 @@ class TenantBuilder(Builder):
             spacing=5,
         )
         name_input = ft.TextField(label=localization.fullname, width=300)
+        error_text = ft.Text(size=14, color=ft.Colors.RED, visible=False)
         phone_input = ft.TextField(label=localization.phone, width=300)
         debt_sum_input = ft.TextField(label=localization.debt_in_total, width=300)
+
+        docs_row = ft.Row(scroll=ft.ScrollMode.HIDDEN, spacing=5)
+        add_docs_button = ft.Button("Загрузить документы", on_click=pick_docs_click)
 
         input = ft.Container(
             content=ft.Column(
@@ -154,8 +293,11 @@ class TenantBuilder(Builder):
                     ),
                     upload_avatar,
                     name_input,
+                    error_text,
                     phone_input,
                     debt_sum_input,
+                    docs_row,
+                    add_docs_button,
                     ft.Button(
                         localization.save,
                         icon=ft.Icons.SAVE,
@@ -238,7 +380,7 @@ class TenantBuilder(Builder):
             expand=True,
         )
         gallery_counter = ft.Text(
-            size=16, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD
+            size=16, color=ft.Colors.ON_SURFACE, weight=ft.FontWeight.BOLD
         )
 
         def update_gallery() -> None:
@@ -289,7 +431,7 @@ class TenantBuilder(Builder):
                     ft.Container(
                         content=ft.IconButton(
                             ft.Icons.CLOSE,
-                            icon_color=ft.Colors.WHITE,
+                            icon_color=ft.Colors.BLACK_45,
                             on_click=close_gallery,
                         ),
                         top=20,
@@ -299,13 +441,13 @@ class TenantBuilder(Builder):
                         [
                             ft.IconButton(
                                 ft.Icons.ARROW_BACK_IOS,
-                                icon_color=ft.Colors.WHITE,
+                                icon_color=ft.Colors.BLACK_45,
                                 on_click=prev_img,
                             ),
                             gallery_counter,
                             ft.IconButton(
                                 ft.Icons.ARROW_FORWARD_IOS,
-                                icon_color=ft.Colors.WHITE,
+                                icon_color=ft.Colors.BLACK_45,
                                 on_click=next_img,
                             ),
                         ],
@@ -317,7 +459,7 @@ class TenantBuilder(Builder):
                 ],
                 expand=True,
             ),
-            bgcolor=ft.Colors.with_opacity(0.95, ft.Colors.SURFACE),
+            bgcolor=ft.Colors.with_opacity(0.95, ft.Colors.ON_SURFACE),
             visible=False,
             expand=True,
             left=0,
@@ -388,7 +530,7 @@ class TenantBuilder(Builder):
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             ),
             padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
+            bgcolor=ft.Colors.ON_SURFACE_CONTAINER_HIGH,
             border_radius=8,
         )
 
@@ -451,7 +593,7 @@ class TenantBuilder(Builder):
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
                 padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-                bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
+                bgcolor=ft.Colors.ON_SURFACE_CONTAINER_HIGH,
                 border_radius=8,
             )
 
@@ -476,7 +618,7 @@ class TenantBuilder(Builder):
             ),
             padding=16,
             border_radius=12,
-            bgcolor=ft.Colors.SURFACE_CONTAINER,
+            bgcolor=ft.Colors.ON_SURFACE_CONTAINER,
             margin=ft.Margin.symmetric(horizontal=5),
         )
 
@@ -524,7 +666,7 @@ class TenantBuilder(Builder):
             ),
             padding=14,
             border_radius=12,
-            bgcolor=ft.Colors.SURFACE_CONTAINER,
+            bgcolor=ft.Colors.ON_SURFACE_CONTAINER,
             margin=ft.Margin.symmetric(horizontal=5),
         )
 

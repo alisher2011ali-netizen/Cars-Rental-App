@@ -152,9 +152,9 @@ class Tenant(Base):
     __tablename__ = "tenants"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(150))
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
 
-    phone_number: Mapped[str] = mapped_column(String(20))
+    phone_number: Mapped[str] = mapped_column(String(20), nullable=False)
     debt_sum: Mapped[Decimal] = mapped_column(DECIMAL, default=Decimal(0))
 
     # Use explicit string interpolation in primaryjoin to filter by type.
