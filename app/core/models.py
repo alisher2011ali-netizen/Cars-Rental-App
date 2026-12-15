@@ -55,6 +55,14 @@ class RentalStatus(str, enum.Enum):
     cancelled = "cancelled"
 
 
+class RentalColor(str, enum.Enum):
+    blue = "blue400"
+    green = "green400"
+    amber = "amber400"
+    purple = "purple400"
+    cyan = "cyan400"
+
+
 class PaymentType(str, enum.Enum):
     income = "income"
     expense = "expense"
@@ -83,8 +91,7 @@ class Car(Base):
 
     Attributes:
         id (int): Primary key.
-        brand (str): Vehicle make.
-        model (str): Vehicle model.
+        name (str): Vehicle name.
         year (int): Manufacture year.
         plate_number (str): Unique license plate number.
         region_code (str): Vehicle registration region code.
@@ -99,11 +106,12 @@ class Car(Base):
     __tablename__ = "cars"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    brand: Mapped[str] = mapped_column(String(50))
-    model: Mapped[str] = mapped_column(String(50))
+    name: Mapped[str] = mapped_column(String(50))
     year: Mapped[int] = mapped_column(Integer)
-    plate_number: Mapped[str] = mapped_column(String(15), unique=True)
-    region_code: Mapped[str] = mapped_column(String(3))
+    plate_number: Mapped[str | None] = mapped_column(
+        String(15), unique=True, nullable=True
+    )
+    region_code: Mapped[str | None] = mapped_column(String(3), nullable=True)
     status: Mapped[CarStatus] = mapped_column(
         Enum(CarStatus), default=CarStatus.available
     )
@@ -199,6 +207,7 @@ class Rental(Base):
         total_cost (Decimal): Aggregate lease cost.
         status (RentalStatus): Current lifecycle state of the rental.
         notes (str | None): Optional contractual or condition notes.
+        color (str): Color of the bar in the calendar.
         car (Car): Linked vehicle entity.
         tenant (Tenant): Linked tenant entity.
         payments (list[Payment]): Payments logged against this rental agreement.
@@ -222,6 +231,7 @@ class Rental(Base):
         Enum(RentalStatus), default=RentalStatus.active
     )
     notes: Mapped[str | None] = mapped_column(String(500))
+    color: Mapped[RentalColor | None] = mapped_column(Enum(RentalColor), nullable=True)
 
     car: Mapped["Car"] = relationship(back_populates="rentals")
     tenant: Mapped["Tenant"] = relationship(back_populates="rentals")
@@ -280,12 +290,5 @@ class Payment(Base):
 
 
 def init_db() -> None:
-    """Create all configured database tables within the target SQLite instance.
-
-    Args:
-        None
-
-    Returns:
-        None: Tables are created in-place via metadata DDL execution.
-    """
+    """Create database."""
     Base.metadata.create_all(engine)

@@ -97,8 +97,23 @@ class CarBuilder(Builder):
 
         async def save_car(e: ft.ControlEvent | None = None) -> None:
             """Persist the entered vehicle attributes and copy associated photos to storage."""
+            name = name_input.value.strip()
+            year_str = year_input.value.strip()
+
+            if not name or not year_str:
+                if not name:
+                    name_input.border = self.red_border
+                else:
+                    name_input.border = self.black_border
+
+                if not year_str:
+                    year_input.border = self.red_border
+                else:
+                    year_input.border = self.black_border
+                return
+
             try:
-                year = int(year_input.value.strip())
+                year = int(year_str)
             except ValueError:
                 snack = ft.SnackBar(
                     ft.Text("⚠ Укажите год цифрами."),
@@ -108,13 +123,15 @@ class CarBuilder(Builder):
                 self.page.overlay.append(snack)
                 return
 
+            plate_num = plate_num_input.value.strip()
+            region_code = region_code_input.value.strip()
+
             with session_factory() as db:
                 new_car = Car(
-                    brand=brand_input.value,
-                    model=model_input.value,
+                    name=name,
                     year=year,
-                    plate_number=plate_num_input.value,
-                    region_code=region_code_input.value,
+                    plate_number=plate_num or None,
+                    region_code=region_code or None,
                 )
                 db.add(new_car)
                 db.commit()
@@ -132,10 +149,17 @@ class CarBuilder(Builder):
             self.get_complete_snack_bar()
             await self.page.push_route("/cars")
 
-        brand_input = ft.TextField(label=localization.brand, width=300)
-        model_input = ft.TextField(label=localization.model, width=300)
+        async def on_plate_num_input_change(e: ft.ControlEvent):
+            if len(e.control.value) == 6:
+                await region_code_input.focus()
+
+        name_input = ft.TextField(label=localization.name, width=300)
         year_input = ft.TextField(label=localization.year_of_production, width=300)
-        plate_num_input = ft.TextField(label=localization.plate_number, width=150)
+        plate_num_input = ft.TextField(
+            label=localization.plate_number,
+            width=150,
+            on_change=on_plate_num_input_change,
+        )
         region_code_input = ft.TextField(
             label=localization.region,
             width=100,
@@ -145,8 +169,7 @@ class CarBuilder(Builder):
             content=ft.Column(
                 [
                     ft.Text(localization.new_car, size=24, weight=ft.FontWeight.BOLD),
-                    brand_input,
-                    model_input,
+                    name_input,
                     year_input,
                     num_input_row,
                     ft.TextButton(
@@ -337,7 +360,7 @@ class CarBuilder(Builder):
 
         car_info = ft.Column(
             [
-                ft.Text(f"{car.brand} {car.model}", size=24, weight=ft.FontWeight.BOLD),
+                ft.Text(car.name, size=24, weight=ft.FontWeight.BOLD),
                 ft.Text(f"{localization.year_of_production}: {car.year}", size=16),
                 ft.Text(f"{localization.plate_number}: {car.plate_number}", size=16),
                 ft.Text(
@@ -381,7 +404,7 @@ class CarBuilder(Builder):
 
         confirm_car_dialog = ft.AlertDialog(
             title=ft.Text("Удалить автомобиль?"),
-            content=ft.Text(f"Вы точно хотите удалить {car.brand} {car.model}?"),
+            content=ft.Text(f"Вы точно хотите удалить {car.name}?"),
             actions=[
                 ft.TextButton(localization.back, on_click=close_car_dialog),
                 ft.TextButton(

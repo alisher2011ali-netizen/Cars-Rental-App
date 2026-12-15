@@ -5,10 +5,18 @@ import flet as ft
 from core.models import Car, Payment, Rental, Tenant, session_factory
 from services.localization import localization
 from sqlalchemy import func, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
+
+RENTAL_COLORS = [
+    "blue400",
+    ft.Colors.GREEN_400,
+    ft.Colors.AMBER_400,
+    ft.Colors.PURPLE_400,
+    ft.Colors.CYAN_400,
+]
 
 
 class RentalBuilder(Builder):
@@ -17,11 +25,11 @@ class RentalBuilder(Builder):
     def build_rentals_view(self) -> ft.View:
         """Build the rentals list view."""
         with session_factory() as db:
-            stmt = select(Rental).options(
-                joinedload(Rental.car).selectinload(Car.images),
-                joinedload(Rental.tenant).selectinload(Tenant.avatar),
+            stmt = select(Car).options(
+                selectinload(Car.rentals).joinedload(Rental.tenant),
+                selectinload(Car.images),
             )
-            rentals_list = db.scalars(stmt).unique().all()
+            cars_list = db.scalars(stmt).all()
 
         fab = self.build_fab("/add_rental", localization.add_rental)
         title = ft.AppBar(
@@ -37,7 +45,7 @@ class RentalBuilder(Builder):
             ),
         )
 
-        if not rentals_list:
+        if not cars_list:
             return self.build_not_data_view(
                 title=title,
                 icon=ft.Icon(
@@ -50,23 +58,221 @@ class RentalBuilder(Builder):
                 button_text=localization.add_rental,
                 button_route="/add_rental",
                 route="/rental",
-                nav_bar_idx=3,
+                nav_bar_idx=0,
                 fab=fab,
             )
 
-        cards = [self.create_rental_card(rental) for rental in rentals_list]
-        rentals_content = ft.Container(
-            content=ft.Column(cards, spacing=16),
-            expand=True,
-            padding=ft.Padding(16, 8),
-        )
+        rentals_table = self.build_gantt_calendar(cars_list)
 
         return ft.View(
             route="/rentals",
-            navigation_bar=self.get_nav_bar(3),
-            controls=[title, rentals_content],
+            navigation_bar=self.get_nav_bar(0),
+            controls=[title, rentals_table],
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
+        )
+
+    def build_gantt_calendar(
+        self,
+        cars: list[Car],
+        on_rental_click=None,
+        on_empty_cell_click=None,
+    ) -> ft.Row:
+        """Строит календарь-шахматку со сплошными плашками аренд и фиксированной левой колонкой.
+
+        Args:
+            cars: Список объектов машин с загруженными арендами и водителями.
+            on_rental_click: Колбэк при нажатии на плашку аренды (принимает объект rental).
+            on_empty_cell_click: Колбэк при нажатии на пустой день (принимает car и date).
+
+        Returns:
+            Контейнер Row с фиксированной левой колонкой и скроллируемой сеткой.
+        """
+        # Жесткие константы размеров — залог ровного совпадения сетки и плашек
+        DAY_WIDTH = 54
+        ROW_HEIGHT = 52
+        HEADER_HEIGHT = 40
+        LEFT_COL_WIDTH = 120
+
+        anchor_date = date.today()
+        days = [anchor_date + timedelta(days=i) for i in range(-15, 45)]
+        window_start = days[0]
+        window_end = days[-1]
+        total_grid_width = len(days) * DAY_WIDTH
+
+        # --- 1. ЛЕВАЯ ФИКСИРОВАННАЯ КОЛОНКА (МАШИНЫ) ---
+        left_column_controls = [
+            # Заголовок левой колонки
+            ft.Container(
+                content=ft.Text("Автомобиль", weight=ft.FontWeight.BOLD, size=13),
+                width=LEFT_COL_WIDTH,
+                height=HEADER_HEIGHT,
+                padding=ft.Padding.only(left=12),
+                alignment=ft.Alignment.CENTER_LEFT,
+                border=ft.Border.only(
+                    bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                    right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                ),
+            )
+        ]
+
+        for car in cars:
+            left_column_controls.append(
+                ft.Container(
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                car.name,
+                                weight=ft.FontWeight.BOLD,
+                                size=13,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ),
+                            ft.Text(
+                                f"{car.plate_number} {car.region_code}",
+                                size=11,
+                                color=ft.Colors.GREY_600,
+                            ),
+                        ],
+                        spacing=2,
+                        alignment=ft.MainAxisAlignment.CENTER,
+                    ),
+                    width=LEFT_COL_WIDTH,
+                    height=ROW_HEIGHT,
+                    padding=ft.Padding.symmetric(horizontal=12),
+                    border=ft.Border.only(
+                        bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                        right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                    ),
+                )
+            )
+
+        left_panel = ft.Column(controls=left_column_controls, spacing=0)
+
+        # --- 2. ПРАВАЯ СКРОЛЛИРУЕМАЯ СЕТКА (ДАТЫ И ПЛАШКИ) ---
+        # Шапка с датами
+        date_headers = []
+        for day in days:
+            is_today = day == anchor_date
+            date_headers.append(
+                ft.Container(
+                    content=ft.Text(
+                        day.strftime("%d.%m"),
+                        size=12,
+                        color=ft.Colors.WHITE if is_today else None,
+                        weight=ft.FontWeight.BOLD if is_today else ft.FontWeight.W_500,
+                    ),
+                    width=DAY_WIDTH,
+                    height=HEADER_HEIGHT,
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=ft.Colors.RED_400 if is_today else None,
+                    border=ft.Border.only(
+                        bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                        right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                    ),
+                )
+            )
+
+        right_rows = [ft.Row(controls=date_headers, spacing=0)]
+
+        # Строки машин со сплошными плашками
+        for car in cars:
+            # Нижний слой: пустые ячейки сетки
+            bg_cells = []
+            for day in days:
+                is_today = day == anchor_date
+                bg_cells.append(
+                    ft.Container(
+                        width=DAY_WIDTH,
+                        height=ROW_HEIGHT,
+                        bgcolor=ft.Colors.RED_200 if is_today else None,
+                        border=ft.Border.only(
+                            bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                            right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                        ),
+                        on_click=(
+                            lambda e, c=car, d=day: (
+                                on_empty_cell_click(c, d)
+                                if on_empty_cell_click
+                                else None
+                            )
+                        ),
+                    )
+                )
+
+            stack_layers = [ft.Row(controls=bg_cells, spacing=0)]
+
+            # Верхний слой: сплошные плашки аренд
+            for rental in car.rentals:
+                r_start = rental.start_date.date()
+                r_end = rental.end_date.date() if rental.end_date else anchor_date
+
+                # Пропускаем аренды, которые полностью за пределами окна календаря
+                if r_end < window_start or r_start > window_end:
+                    continue
+
+                # Обрезаем края плашки по границам видимого окна
+                visible_start = max(r_start, window_start)
+                visible_end = min(r_end, window_end)
+
+                offset_days = (visible_start - window_start).days
+                duration_days = (visible_end - visible_start).days + 1
+
+                tenant_name = rental.tenant.name if rental.tenant else "Без водителя"
+                if not rental.color:
+                    with session_factory() as db:
+                        rental.color = RENTAL_COLORS[rental.id % len(RENTAL_COLORS)]
+                        db.commit()
+
+                bar_color = rental.color
+
+                rental_bar = ft.Container(
+                    content=ft.Text(
+                        tenant_name,
+                        color=ft.Colors.WHITE,
+                        size=12,
+                        weight=ft.FontWeight.W_600,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    # Отступ сверху/снизу по 6px (высота плашки 40px при строке 52px)
+                    left=offset_days * DAY_WIDTH + 2,
+                    top=6,
+                    width=duration_days * DAY_WIDTH - 4,
+                    height=ROW_HEIGHT - 12,
+                    bgcolor=bar_color,
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=8),
+                    alignment=ft.Alignment.CENTER_LEFT,
+                    tooltip=f"{tenant_name} ({r_start.strftime('%d.%m')} — {r_end.strftime('%d.%m')})",
+                    on_click=(
+                        lambda e, r=rental: (
+                            on_rental_click(r) if on_rental_click else None
+                        )
+                    ),
+                )
+                stack_layers.append(rental_bar)
+
+            right_rows.append(
+                ft.Stack(
+                    controls=stack_layers,
+                    width=total_grid_width,
+                    height=ROW_HEIGHT,
+                )
+            )
+
+        # Оборачиваем правую сетку в горизонтальный скролл
+        scrollable_grid = ft.Row(
+            controls=[ft.Column(controls=right_rows, spacing=0)],
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        )
+
+        # Общий вертикальный скролл для синхронной прокрутки машин и сетки вниз
+        return ft.Row(
+            controls=[left_panel, scrollable_grid],
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.START,
         )
 
     def build_add_rental_view(self) -> ft.View:
@@ -74,7 +280,7 @@ class RentalBuilder(Builder):
 
         with session_factory() as db:
             cars = [
-                (car.id, f"{car.brand} {car.model} ({car.plate_number})")
+                (car.id, f"{car.name} ({car.plate_number})")
                 for car in db.scalars(select(Car)).all()
             ]
             tenants = [
@@ -340,7 +546,7 @@ class RentalBuilder(Builder):
         )
         return ft.View(
             route="/add_rental",
-            navigation_bar=self.get_nav_bar(3),
+            navigation_bar=self.get_nav_bar(0),
             controls=[
                 ft.Container(content=content, padding=20, alignment=ft.Alignment.CENTER)
             ],
@@ -389,7 +595,7 @@ class RentalBuilder(Builder):
 
             # Забираем всё нужное в простые значения, пока сессия открыта
             data = {
-                "car_title": f"{car.brand} {car.model}",
+                "car_name": f"{car.name}",
                 "plate": car.plate_number,
                 "images": car.images,  # ASSUMPTION: имя поля с фото
                 "tenant_name": tenant.name,
@@ -464,7 +670,7 @@ class RentalBuilder(Builder):
         #                 ft.Column(
         #                     [
         #                         ft.Text(
-        #                             data["car_title"],
+        #                             data["car_name"],
         #                             size=18,
         #                             weight=ft.FontWeight.BOLD,
         #                         ),
@@ -598,7 +804,7 @@ class RentalBuilder(Builder):
         )
         return ft.View(
             route=f"/rentals/{rental_id}",
-            navigation_bar=self.get_nav_bar(3),
+            navigation_bar=self.get_nav_bar(0),
             controls=[ft.Container(content=content, padding=20)],
         )
 

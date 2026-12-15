@@ -67,7 +67,7 @@ class FinanceBuilder(Builder):
                 button_text=localization.add_operation,
                 button_route="/add_payment",
                 route="/finances",
-                nav_bar_idx=4,
+                nav_bar_idx=3,
                 fab=fab,
             )
 
@@ -83,7 +83,7 @@ class FinanceBuilder(Builder):
 
         return ft.View(
             route="/finances",
-            navigation_bar=self.get_nav_bar(4),
+            navigation_bar=self.get_nav_bar(3),
             controls=[title, payments_content],
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
@@ -178,6 +178,6 @@ class FinanceBuilder(Builder):
         )
         return ft.View(
             route="/add_payment",
-            navigation_bar=self.get_nav_bar(4),
+            navigation_bar=self.get_nav_bar(3),
             controls=[ft.Container(content=content, alignment=ft.Alignment.CENTER)],
         )

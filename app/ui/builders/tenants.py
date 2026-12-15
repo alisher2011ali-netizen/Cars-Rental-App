@@ -97,24 +97,18 @@ class TenantBuilder(Builder):
             name = name_input.value.strip()
             phone_number = phone_input.value.strip()
 
-            red_border = ft.OutlineInputBorder(side=ft.BorderSide(color=ft.Colors.RED))
-            black_border = ft.OutlineInputBorder(
-                side=ft.BorderSide(color=ft.Colors.BLACK)
-            )
             if not name or not phone_number:
-                error_text.value = "ИМЯ И НОМЕР ТЕЛЕФОНА ОБЯЗАТЕЛЬНЫ."
-                error_text.visible = True
                 if not name:
-                    name_input.border = red_border
+                    name_input.border = self.red_border
                 else:
-                    name_input.border = black_border
+                    name_input.border = self.black_border
 
                 if not phone_number:
-                    phone_input.border = red_border
+                    phone_input.border = self.red_border
                 else:
-                    phone_input.border = black_border
+                    phone_input.border = self.black_border
 
-                self.page.update(error_text, name_input, phone_input)
+                self.page.update(name_input, phone_input)
                 return
 
             with session_factory() as db:
@@ -295,8 +289,12 @@ class TenantBuilder(Builder):
             spacing=5,
         )
         name_input = ft.TextField(label=localization.fullname, width=300)
-        phone_input = ft.TextField(label=localization.phone, width=300)
-        error_text = ft.Text(size=14, color=ft.Colors.RED, visible=False)
+        phone_input = ft.TextField(
+            label=localization.phone,
+            width=300,
+            max_length=12,
+            counter=ft.Text("", size=0),
+        )
         debt_sum_input = ft.TextField(label=localization.debt_in_total, width=300)
 
         docs_row = ft.Row(scroll=ft.ScrollMode.HIDDEN, spacing=5)
@@ -311,7 +309,6 @@ class TenantBuilder(Builder):
                     upload_avatar,
                     name_input,
                     phone_input,
-                    error_text,
                     debt_sum_input,
                     docs_row,
                     add_docs_button,
@@ -547,7 +544,7 @@ class TenantBuilder(Builder):
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             ),
             padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
+            bgcolor=ft.Colors.SECONDARY_CONTAINER,
             border_radius=8,
         )
 
@@ -610,7 +607,7 @@ class TenantBuilder(Builder):
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
                 padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-                bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
+                bgcolor=ft.Colors.SECONDARY_CONTAINER,
                 border_radius=8,
             )
 

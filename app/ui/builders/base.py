@@ -18,6 +18,9 @@ class Builder:
         self.connector = Connector()
         self.current_image_indices = {}
 
+    red_border = ft.OutlineInputBorder(side=ft.BorderSide(color=ft.Colors.RED))
+    black_border = ft.OutlineInputBorder(side=ft.BorderSide(color=ft.Colors.BLACK))
+
     def get_nav_bar(self, current_index: int) -> ft.NavigationBar:
         """Build the global bottom navigation bar with localized destination tabs."""
         return ft.NavigationBar(
@@ -199,7 +202,7 @@ class Builder:
                     ft.Row(
                         [
                             ft.Text(
-                                f"{car.brand} {car.model}",
+                                car.name,
                                 size=18,
                                 weight=ft.FontWeight.BOLD,
                                 color=ft.Colors.ON_SURFACE,
@@ -637,7 +640,7 @@ class Builder:
                             ft.Column(
                                 [
                                     ft.Text(
-                                        f"{rental.car.brand} {rental.car.model}",
+                                        rental.car.name,
                                         size=16,
                                         weight=ft.FontWeight.BOLD,
                                         color=ft.Colors.ON_SURFACE,
