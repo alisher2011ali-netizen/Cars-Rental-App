@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 import flet as ft
 from services.localization import localization
@@ -74,6 +75,10 @@ class UIRouter:
                 view = RentalBuilder(self.page).build_rental_details_view(
                     int(troute.id)
                 )
+            elif troute.match("/add_rental/:car_id/:start_day"):
+                car_id = int(troute.car_id)
+                start_day = datetime.fromisoformat(troute.start_day)
+                view = RentalBuilder(self.page).build_add_rental_view(car_id, start_day)
             else:
                 match e.route:
                     case "/welcome":

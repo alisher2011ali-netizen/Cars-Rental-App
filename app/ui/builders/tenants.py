@@ -5,7 +5,7 @@ import flet as ft
 from core.models import Tenant, session_factory
 from services.localization import localization
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
@@ -17,7 +17,7 @@ class TenantBuilder(Builder):
     def build_tenants_view(self) -> ft.View:
         """Build the tenants list view."""
         with session_factory() as db:
-            stmt = select(Tenant).options(joinedload(Tenant.avatar))
+            stmt = select(Tenant).options(selectinload(Tenant.avatar))
             tenants_list = db.scalars(stmt).all()
 
         fab = self.build_fab("/add_tenant", localization.add_tenant)

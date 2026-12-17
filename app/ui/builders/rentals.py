@@ -1,10 +1,10 @@
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import flet as ft
 from core.models import Car, Payment, Rental, Tenant, session_factory
 from services.localization import localization
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 from ui.builders.base import Builder
 
@@ -12,10 +12,10 @@ logger = logging.getLogger(__name__)
 
 RENTAL_COLORS = [
     "blue400",
-    ft.Colors.GREEN_400,
-    ft.Colors.AMBER_400,
-    ft.Colors.PURPLE_400,
-    ft.Colors.CYAN_400,
+    "green400",
+    "amber400",
+    "purple400",
+    "cyan400",
 ]
 
 
@@ -62,8 +62,89 @@ class RentalBuilder(Builder):
                 fab=fab,
             )
 
-        rentals_table = self.build_gantt_calendar(cars_list)
+        def on_empty_cell_click(car_id: int, start_day: date):
+            start_day = datetime.combine(start_day, time.min)
+            self.page.navigate(f"/add_rental/{car_id}/{start_day.isoformat()}")
 
+        def open_rental_sheet(rental: Rental, on_edit_callback=None) -> None:
+            """Открывает всплывающую снизу панель с информацией об аренде.
+
+            Args:
+                page: Текущая страница Flet.
+                rental: Объект модели Rental с загруженным водителем и машиной.
+                on_edit_callback: Функция перехода к полному редактированию аренды.
+            """
+            tenant_name = rental.tenant.name if rental.tenant else "Не указан"
+            tenant_phone = rental.tenant.phone_number if rental.tenant else "—"
+            start_str = rental.start_date.strftime("%d.%m.%Y")
+            end_str = (
+                rental.end_date.strftime("%d.%m.%Y")
+                if rental.end_date
+                else "Открытая дата"
+            )
+
+            def close_sheet(e):
+                """Закрывает всплывающую панель."""
+                self.page.show_dialog(bottom_sheet)
+
+            def handle_edit(e):
+                """Закрывает панель и открывает форму редактирования."""
+                self.page.pop_dialog()
+                # on_edit_callback(rental)
+
+            bottom_sheet = ft.BottomSheet(
+                content=ft.Container(
+                    padding=20,
+                    content=ft.Column(
+                        tight=True,  # Шторка подстроится ровно под высоту контента
+                        spacing=12,
+                        controls=[
+                            ft.Row(
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                controls=[
+                                    ft.Text(
+                                        "Детали аренды",
+                                        size=18,
+                                        weight=ft.FontWeight.BOLD,
+                                    ),
+                                    ft.IconButton(ft.Icons.CLOSE, on_click=close_sheet),
+                                ],
+                            ),
+                            ft.Divider(height=1),
+                            ft.Text(
+                                f"Водитель: {tenant_name}",
+                                size=15,
+                                weight=ft.FontWeight.W_500,
+                            ),
+                            ft.Text(
+                                f"Телефон: {tenant_phone}",
+                                size=14,
+                                color=ft.Colors.GREY_600,
+                            ),
+                            ft.Text(f"Период: {start_str} — {end_str}", size=14),
+                            ft.Row(
+                                spacing=10,
+                                controls=[
+                                    ft.Button(
+                                        "Редактировать",
+                                        icon=ft.Icons.EDIT,
+                                        style=ft.ButtonStyle(elevation=0.5),
+                                        expand=True,
+                                        on_click=handle_edit,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ),
+            )
+            self.page.show_dialog(bottom_sheet)
+
+        rentals_table = self.build_gantt_calendar(
+            cars_list,
+            on_empty_cell_click=on_empty_cell_click,
+            on_rental_click=open_rental_sheet,
+        )
         return ft.View(
             route="/rentals",
             navigation_bar=self.get_nav_bar(0),
@@ -75,8 +156,8 @@ class RentalBuilder(Builder):
     def build_gantt_calendar(
         self,
         cars: list[Car],
-        on_rental_click=None,
         on_empty_cell_click=None,
+        on_rental_click=None,
     ) -> ft.Row:
         """Строит календарь-шахматку со сплошными плашками аренд и фиксированной левой колонкой.
 
@@ -89,10 +170,14 @@ class RentalBuilder(Builder):
             Контейнер Row с фиксированной левой колонкой и скроллируемой сеткой.
         """
         # Жесткие константы размеров — залог ровного совпадения сетки и плашек
-        DAY_WIDTH = 54
-        ROW_HEIGHT = 52
-        HEADER_HEIGHT = 40
-        LEFT_COL_WIDTH = 120
+        calendar_dimensions = self.get_calendar_dimensions()
+
+        DAY_WIDTH = calendar_dimensions["day_width"]
+        ROW_HEIGHT = calendar_dimensions["row_height"]
+        HEADER_HEIGHT = calendar_dimensions["header_height"]
+        LEFT_COL_WIDTH = calendar_dimensions["left_col_width"]
+        TITLE_SIZE = calendar_dimensions["title_size"]
+        SUBTITLE_SIZE = calendar_dimensions["subtitle_size"]
 
         anchor_date = date.today()
         days = [anchor_date + timedelta(days=i) for i in range(-15, 45)]
@@ -122,16 +207,16 @@ class RentalBuilder(Builder):
                     content=ft.Column(
                         [
                             ft.Text(
-                                car.name,
+                                f"{car.plate_number} {car.region_code}",
                                 weight=ft.FontWeight.BOLD,
-                                size=13,
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
+                                size=TITLE_SIZE,
                             ),
                             ft.Text(
-                                f"{car.plate_number} {car.region_code}",
-                                size=11,
+                                car.name,
                                 color=ft.Colors.GREY_600,
+                                size=SUBTITLE_SIZE,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
                             ),
                         ],
                         spacing=2,
@@ -147,7 +232,9 @@ class RentalBuilder(Builder):
                 )
             )
 
-        left_panel = ft.Column(controls=left_column_controls, spacing=0)
+        left_panel = ft.Column(
+            controls=left_column_controls, spacing=0, margin=ft.Margin.only(left=0)
+        )
 
         # --- 2. ПРАВАЯ СКРОЛЛИРУЕМАЯ СЕТКА (ДАТЫ И ПЛАШКИ) ---
         # Шапка с датами
@@ -165,7 +252,7 @@ class RentalBuilder(Builder):
                     width=DAY_WIDTH,
                     height=HEADER_HEIGHT,
                     alignment=ft.Alignment.CENTER,
-                    bgcolor=ft.Colors.RED_400 if is_today else None,
+                    bgcolor=ft.Colors.BLUE_400 if is_today else None,
                     border=ft.Border.only(
                         bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
                         right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
@@ -180,22 +267,29 @@ class RentalBuilder(Builder):
             # Нижний слой: пустые ячейки сетки
             bg_cells = []
             for day in days:
+                is_occupied = any(
+                    rental.start_date.date()
+                    <= day
+                    <= (rental.end_date.date() if rental.end_date else anchor_date)
+                    for rental in car.rentals
+                )
+
                 is_today = day == anchor_date
                 bg_cells.append(
                     ft.Container(
                         width=DAY_WIDTH,
                         height=ROW_HEIGHT,
-                        bgcolor=ft.Colors.RED_200 if is_today else None,
+                        bgcolor=ft.Colors.with_opacity(0.3, ft.Colors.BLUE_400)
+                        if is_today
+                        else None,
                         border=ft.Border.only(
                             bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
                             right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
                         ),
                         on_click=(
-                            lambda e, c=car, d=day: (
-                                on_empty_cell_click(c, d)
-                                if on_empty_cell_click
-                                else None
-                            )
+                            (lambda e, cid=car.id, d=day: on_empty_cell_click(cid, d))
+                            if not is_occupied and on_empty_cell_click
+                            else None
                         ),
                     )
                 )
@@ -245,11 +339,7 @@ class RentalBuilder(Builder):
                     padding=ft.Padding.symmetric(horizontal=8),
                     alignment=ft.Alignment.CENTER_LEFT,
                     tooltip=f"{tenant_name} ({r_start.strftime('%d.%m')} — {r_end.strftime('%d.%m')})",
-                    on_click=(
-                        lambda e, r=rental: (
-                            on_rental_click(r) if on_rental_click else None
-                        )
-                    ),
+                    on_click=(lambda e, r=rental: on_rental_click(r)),
                 )
                 stack_layers.append(rental_bar)
 
@@ -275,7 +365,65 @@ class RentalBuilder(Builder):
             vertical_alignment=ft.CrossAxisAlignment.START,
         )
 
-    def build_add_rental_view(self) -> ft.View:
+    def get_calendar_dimensions(self) -> dict[str, int]:
+        """Возвращает размеры сетки календаря в зависимости от ширины экрана."""
+        is_mobile = self.page.width < 768
+
+        if is_mobile:
+            return {
+                "left_col_width": 90,
+                "day_width": 44,
+                "row_height": 44,
+                "header_height": 34,
+                "title_size": 11,
+                "subtitle_size": 10,
+                "bar_padding_v": 4,  # Отступ плашки сверху/снизу (высота плашки 36px)
+            }
+
+        # Для компьютера оставляем просторные размеры, как сейчас
+        return {
+            "left_col_width": 120,
+            "day_width": 58,
+            "row_height": 54,
+            "header_height": 42,
+            "title_size": 13,
+            "subtitle_size": 11,
+            "bar_padding_v": 6,
+        }
+
+    def is_car_available(
+        self,
+        db,
+        car_id: int,
+        new_start: datetime,
+        new_end: datetime,
+        exclude_rental_id: int | None = None,
+    ) -> bool:
+        """Проверяет, свободен ли автомобиль в указанный период времени.
+        Args:
+            db: Активная сессия SQLAlchemy.
+            car_id: Идентификатор автомобиля.
+            new_start: Дата и время начала новой аренды.
+            new_end: Дата и время окончания новой аренды.
+            exclude_rental_id: ID текущей аренды (нужно при редактировании, чтобы не конфликтовать с самой собой).
+        Returns:
+            True, если машина свободна, и False, если есть пересечение с другой арендой.
+        """
+        conditions = [
+            Rental.car_id == car_id,
+            Rental.start_date <= new_end,
+            or_(Rental.end_date >= new_start, Rental.end_date.is_(None)),
+        ]
+        if exclude_rental_id is not None:
+            conditions.append(Rental.id != exclude_rental_id)
+        stmt = select(Rental.id).where(and_(*conditions)).limit(1)
+        conflict_id = db.scalar(stmt)
+
+        return conflict_id is None
+
+    def build_add_rental_view(
+        self, car_id: int | None = None, start_day: datetime | None = None
+    ) -> ft.View:
         """Build the rental adding view."""
 
         with session_factory() as db:
@@ -299,7 +447,7 @@ class RentalBuilder(Builder):
 
         car_dropdown = ft.Dropdown(
             options=[ft.DropdownOption(key=str(cid), text=text) for cid, text in cars],
-            value=str(cars[0][0]),
+            value=str(car_id or cars[0][0]),
             width=300,
         )
         tenant_dropdown = ft.Dropdown(
@@ -353,9 +501,12 @@ class RentalBuilder(Builder):
             return value.date() if isinstance(value, datetime) else value
 
         now = datetime.now()
-        start_picker = ft.DatePicker(value=now, on_change=lambda _: on_date_change())
+        start_picker = ft.DatePicker(
+            value=start_day or now, on_change=lambda _: on_date_change()
+        )
         end_picker = ft.DatePicker(
-            value=now + timedelta(days=7), on_change=lambda _: on_date_change()
+            value=(start_day or now) + timedelta(days=7),
+            on_change=lambda _: on_date_change(),
         )
 
         start_button = ft.Button(
@@ -369,7 +520,7 @@ class RentalBuilder(Builder):
             on_click=lambda _: self.page.show_dialog(end_picker),
         )
         manual_date_row = ft.Row(
-            [start_button, end_button], alignment=ft.MainAxisAlignment.CENTER
+            [start_button, end_button], alignment=ft.Alignment.CENTER
         )
 
         def calculate() -> dict | None:
@@ -409,6 +560,7 @@ class RentalBuilder(Builder):
             form_error.update()
 
         def recalculate_total() -> None:
+            """Пересчитывает стоимость аренды и проверяет доступность авто на выбранный период."""
             form_error.visible = False
             data = calculate()
 
@@ -431,6 +583,17 @@ class RentalBuilder(Builder):
                     f"({data['start']:%d.%m} - {data['end']:%d.%m})"
                 )
                 total_price_text.value = f"{localization.total_to_be_paid}: {data['total']:.2f} {localization.currency}"
+
+                if car_dropdown.value:
+                    with session_factory() as db:
+                        available = self.is_car_available(
+                            db=db,
+                            car_id=int(car_dropdown.value),
+                            new_start=data["start"],
+                            new_end=data["end"],
+                        )
+                    if not available:
+                        show_error("Машина уже в аренде.")
 
             form_error.update()
             dates_info_text.update()
@@ -487,15 +650,11 @@ class RentalBuilder(Builder):
             tenant_id = int(tenant_dropdown.value)
             # Проверка пересечения с существующими арендами этой машины
             with session_factory() as db:
-                clash = db.scalars(
-                    select(Rental).where(
-                        Rental.car_id == car_id,
-                        Rental.start_date < data["end"],
-                        Rental.end_date > data["start"],
-                    )
-                ).first()
+                available = self.is_car_available(
+                    db, car_id, data["start"], data["end"]
+                )
 
-                if clash:
+                if not available:
                     show_error(localization.car_already_rented)  # новый ключ
                     return
 
