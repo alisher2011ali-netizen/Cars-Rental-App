@@ -5,7 +5,7 @@ import flet as ft
 from core.models import Tenant, session_factory
 from services.localization import localization
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import selectinload
 from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
@@ -340,9 +340,9 @@ class TenantBuilder(Builder):
                 select(Tenant)
                 .where(Tenant.id == tenant_id)
                 .options(
-                    joinedload(Tenant.avatar),
-                    joinedload(Tenant.docs),
-                    joinedload(Tenant.rentals),
+                    selectinload(Tenant.avatar),
+                    selectinload(Tenant.docs),
+                    selectinload(Tenant.rentals),
                 )
             )
             tenant = db.scalars(stmt).unique().first()
@@ -355,9 +355,7 @@ class TenantBuilder(Builder):
                         title=ft.Text(localization.error),
                         leading=ft.IconButton(
                             ft.Icons.ARROW_BACK,
-                            on_click=lambda _: self.page.run_task(
-                                self.page.push_route, "/tenants"
-                            ),
+                            on_click=lambda _: self.page.navigate("/tenants"),
                         ),
                     ),
                     ft.Container(
@@ -524,7 +522,7 @@ class TenantBuilder(Builder):
             border_radius=8,
         )
 
-        debt_value = getattr(tenant, "debt_sum", 0) or 0
+        debt_value = tenant.debt_sum
         has_debt = debt_value > 0
         debt_badge = ft.Container(
             content=ft.Row(
@@ -552,12 +550,7 @@ class TenantBuilder(Builder):
         active_rental = None
         if hasattr(tenant, "rentals") and tenant.rentals:
             active_rental = next(
-                (
-                    r
-                    for r in tenant.rentals
-                    if getattr(getattr(r, "status", None), "value", str(r.status))
-                    == "active"
-                ),
+                (r for r in tenant.rentals if r.status.value == "active"),
                 None,
             )
 
@@ -691,8 +684,8 @@ class TenantBuilder(Builder):
                 content=ft.Button(
                     f"{localization.current_rental} #{active_rental.id}",
                     icon=ft.Icons.KEY,
-                    on_click=lambda _: self.page.run_task(
-                        self.page.push_route, f"/rentals/{active_rental.id}"
+                    on_click=lambda _, r_id=active_rental.id: self.page.navigate(
+                        f"/rentals/{r_id}"
                     ),
                     icon_color=ft.Colors.PRIMARY,
                 ),

@@ -56,11 +56,6 @@ class UIRouter:
 
     def route_change(self, e: ft.RouteChangeEvent) -> None:
         """Catch route transitions and update the visible page view."""
-
-        if self.page.views and self.page.views[-1].route == e.route:
-            self.page.update()
-            return
-
         troute = ft.TemplateRoute(e.route)
         is_root_route = e.route in self.ROOT_ROUTES
 

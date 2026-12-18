@@ -2,10 +2,10 @@ import logging
 from datetime import date, datetime, time, timedelta
 
 import flet as ft
-from core.models import Car, Payment, Rental, Tenant, session_factory
+from core.models import Car, CarStatus, Payment, Rental, Tenant, session_factory
 from services.localization import localization
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import selectinload
 from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ class RentalBuilder(Builder):
         """Build the rentals list view."""
         with session_factory() as db:
             stmt = select(Car).options(
-                selectinload(Car.rentals).joinedload(Rental.tenant),
+                selectinload(Car.rentals).selectinload(Rental.tenant),
                 selectinload(Car.images),
             )
             cars_list = db.scalars(stmt).all()
@@ -85,7 +85,7 @@ class RentalBuilder(Builder):
 
             def close_sheet(e):
                 """Закрывает всплывающую панель."""
-                self.page.show_dialog(bottom_sheet)
+                self.page.pop_dialog()
 
             def handle_edit(e):
                 """Закрывает панель и открывает форму редактирования."""
@@ -339,7 +339,7 @@ class RentalBuilder(Builder):
                     padding=ft.Padding.symmetric(horizontal=8),
                     alignment=ft.Alignment.CENTER_LEFT,
                     tooltip=f"{tenant_name} ({r_start.strftime('%d.%m')} — {r_end.strftime('%d.%m')})",
-                    on_click=(lambda e, r=rental: on_rental_click(r)),
+                    on_click=lambda e, r=rental: on_rental_click(r),
                 )
                 stack_layers.append(rental_bar)
 
@@ -398,17 +398,28 @@ class RentalBuilder(Builder):
         new_start: datetime,
         new_end: datetime,
         exclude_rental_id: int | None = None,
-    ) -> bool:
-        """Проверяет, свободен ли автомобиль в указанный период времени.
+    ) -> tuple[bool, str | None]:
+        """Проверяет статус автомобиля и отсутствие пересечений с другими арендами.
+
         Args:
             db: Активная сессия SQLAlchemy.
             car_id: Идентификатор автомобиля.
             new_start: Дата и время начала новой аренды.
             new_end: Дата и время окончания новой аренды.
-            exclude_rental_id: ID текущей аренды (нужно при редактировании, чтобы не конфликтовать с самой собой).
+            exclude_rental_id: ID редактируемой аренды для исключения из проверки.
+
         Returns:
-            True, если машина свободна, и False, если есть пересечение с другой арендой.
+            Кортеж (True, None), если машина доступна, или (False, код_ошибки).
         """
+        car_status = db.scalar(select(Car.status).where(Car.id == car_id))
+
+        if car_status is None:
+            return False, "car_not_found"
+
+        if car_status != CarStatus.available:
+            # Вернет конкретный код, например "status_maintenance" или "status_other"
+            return False, f"car_status_{car_status.value}"
+
         conditions = [
             Rental.car_id == car_id,
             Rental.start_date <= new_end,
@@ -416,10 +427,13 @@ class RentalBuilder(Builder):
         ]
         if exclude_rental_id is not None:
             conditions.append(Rental.id != exclude_rental_id)
-        stmt = select(Rental.id).where(and_(*conditions)).limit(1)
-        conflict_id = db.scalar(stmt)
 
-        return conflict_id is None
+        conflict_id = db.scalar(select(Rental.id).where(and_(*conditions)).limit(1))
+
+        if conflict_id is not None:
+            return False, "car_already_rented"
+
+        return True, None
 
     def build_add_rental_view(
         self, car_id: int | None = None, start_day: datetime | None = None
@@ -586,13 +600,19 @@ class RentalBuilder(Builder):
 
                 if car_dropdown.value:
                     with session_factory() as db:
-                        available = self.is_car_available(
+                        available, error_code = self.is_car_available(
                             db=db,
                             car_id=int(car_dropdown.value),
                             new_start=data["start"],
                             new_end=data["end"],
                         )
                     if not available:
+                        form_error.value = getattr(
+                            localization,
+                            error_code,
+                            localization.car_unavailable,  # запасной текст по умолчанию
+                        )
+                        form_error.visible = True
                         show_error("Машина уже в аренде.")
 
             form_error.update()
@@ -650,12 +670,17 @@ class RentalBuilder(Builder):
             tenant_id = int(tenant_dropdown.value)
             # Проверка пересечения с существующими арендами этой машины
             with session_factory() as db:
-                available = self.is_car_available(
+                available, error_code = self.is_car_available(
                     db, car_id, data["start"], data["end"]
                 )
 
                 if not available:
-                    show_error(localization.car_already_rented)  # новый ключ
+                    form_error.value = getattr(
+                        localization,
+                        error_code,
+                        localization.car_unavailable,  # запасной текст по умолчанию
+                    )
+                    form_error.visible = True
                     return
 
                 new_rental = Rental(
@@ -712,91 +737,163 @@ class RentalBuilder(Builder):
         )
 
     def build_rental_details_view(self, rental_id: int) -> ft.View:
-        """Construct the rental details view."""
+        """
+        Формирует экран детальной информации об аренде.
+
+        Загружает аренду, автомобиль с фотографиями, водителя с аватаром,
+        рассчитывает статус, баланс, дату следующего платежа и позволяет удалить аренду.
+        """
         with session_factory() as db:
+            # Загружаем аренду; если не найдена — показываем уведомление и возвращаем список аренд
             rental = db.get(Rental, rental_id)
             if rental is None:
                 snack = ft.SnackBar(
-                    ft.Text(localization.rental_not_found),  # новый ключ
+                    ft.Text(localization.rental_not_found),
                     bgcolor=ft.Colors.RED_500,
                     open=True,
                 )
                 self.page.overlay.append(snack)
+                self.page.update()
                 return self.build_rentals_view()
 
-            car = db.get(Car, rental.car_id)
-            stmt = (
+            # Явно подгружаем автомобиль вместе с изображениями, пока сессия открыта
+            car_stmt = (
+                select(Car)
+                .where(Car.id == rental.car_id)
+                .options(selectinload(Car.images))
+            )
+            car = db.scalar(car_stmt)
+
+            # Явно подгружаем водителя вместе с аватаром
+            tenant_stmt = (
                 select(Tenant)
                 .where(Tenant.id == rental.tenant_id)
-                .options(joinedload(Tenant.avatar))
+                .options(selectinload(Tenant.avatar))
             )
-            tenant = db.scalar(stmt)
+            tenant = db.scalar(tenant_stmt)
 
-            # ASSUMPTION: модель платежей Payment с полями rental_id, tenant_id, amount
+            # Сумма оплат по текущей аренде
             paid = db.scalar(
                 select(func.coalesce(func.sum(Payment.amount), 0)).where(
                     Payment.rental_id == rental.id
                 )
             )
 
-            # Долг водителя = сумма долгов по всем его арендам
-            tenant_rentals = db.scalars(
-                select(Rental).where(Rental.tenant_id == tenant.id)
-            ).all()
-            tenant_debt = 0
-            for r in tenant_rentals:
-                r_paid = db.scalar(
-                    select(func.coalesce(func.sum(Payment.amount), 0)).where(
-                        Payment.rental_id == r.id
-                    )
-                )
-                tenant_debt += max(self._amount_due(r) - r_paid, 0)
+            # Считаем начисленную сумму, пока rental привязан к активной сессии
+            amount_due = self._amount_due(rental)
 
-            # Забираем всё нужное в простые значения, пока сессия открыта
-            data = {
-                "car_name": f"{car.name}",
-                "plate": car.plate_number,
-                "images": car.images,  # ASSUMPTION: имя поля с фото
-                "tenant_name": tenant.name,
-                "tenant_phone": tenant.phone_number,
-                "start": rental.start_date,
-                "end": rental.end_date,
-                "period": rental.period,
-                "price": rental.price_per_period,
-                "total": rental.total_cost,
-                "notes": rental.notes,
-                "car_id": car.id,
-                "tenant_id": tenant.id,
-            }
+            # Копируем нужные значения в словарь до закрытия сессии БД
+
+            # Формируем карточки внутри сессии, чтобы избежать DetachedInstanceError
+            # при обращении к car.images и tenant.avatar
+        car_card = ft.Card(
+            content=ft.Container(
+                padding=15,
+                border_radius=12,
+                on_click=(lambda _, c_id=car.id: self.page.navigate(f"/cars/{c_id}")),
+                content=ft.Row(
+                    [
+                        ft.Icon(
+                            ft.Icons.DIRECTIONS_CAR,
+                            size=32,
+                            color=ft.Colors.PRIMARY,
+                        ),
+                        ft.Column(
+                            [
+                                ft.Text(
+                                    car.name,
+                                    size=16,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                ft.Text(
+                                    car.plate_number,
+                                    size=14,
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                ),
+                            ],
+                            spacing=2,
+                            expand=True,
+                        ),
+                        ft.Icon(
+                            ft.Icons.CHEVRON_RIGHT,
+                            color=ft.Colors.ON_SURFACE_VARIANT,
+                        ),
+                    ],
+                    spacing=15,
+                ),
+            )
+        )
+
+        # ---- Кликабельная карточка водителя ----
+        tenant_card = ft.Card(
+            content=ft.Container(
+                padding=15,
+                border_radius=12,
+                on_click=(
+                    lambda _, t_id=tenant.id: self.page.navigate(f"/tenants/{t_id}")
+                ),
+                content=ft.Row(
+                    [
+                        ft.Icon(
+                            ft.Icons.PERSON,
+                            size=32,
+                            color=ft.Colors.PRIMARY,
+                        ),
+                        ft.Column(
+                            [
+                                ft.Text(
+                                    tenant.name,
+                                    size=16,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                ft.Text(
+                                    tenant.phone_number,
+                                    size=14,
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                ),
+                            ],
+                            spacing=2,
+                            expand=True,
+                        ),
+                        ft.Icon(
+                            ft.Icons.CHEVRON_RIGHT,
+                            color=ft.Colors.ON_SURFACE_VARIANT,
+                        ),
+                    ],
+                    spacing=15,
+                ),
+            )
+        )
 
         today = date.today()
-        start = (
-            data["start"].date()
-            if isinstance(data["start"], datetime)
-            else data["start"]
-        )
-        end = data["end"].date() if isinstance(data["end"], datetime) else data["end"]
+        start = rental.start_date.date()
+        end = rental.end_date.date() if rental.end_date else None
 
-        # Статус по датам
+        # Определяем статус аренды по текущей дате
         if today < start:
-            status_text, status_color = localization.status_upcoming, ft.Colors.BLUE_700
+            status_text = localization.status_upcoming
+            status_color = ft.Colors.BLUE_700
         elif today <= end:
-            status_text, status_color = localization.status_active, ft.Colors.GREEN_700
+            status_text = localization.status_active
+            status_color = ft.Colors.GREEN_700
         else:
-            status_text, status_color = localization.status_finished, ft.Colors.GREY_700
+            status_text = localization.status_finished
+            status_color = ft.Colors.GREY_700
 
-        # Баланс: оплачено минус начислено на сегодня (минус = долг)
-        balance = paid - self._amount_due(rental)
+        # Баланс: оплачено минус начислено на сегодня (отрицательное значение = долг)
+        balance = paid - amount_due
 
         # Дата следующего платежа: следующий период после полностью оплаченных
+        price = rental.price_per_period
         next_payment = None
-        if data["price"] > 0 and today <= end:
-            paid_periods = paid // data["price"]
-            candidate = start + timedelta(days=(int(paid_periods)) * data["period"])
+        if price > 0 and rental.period > 0 and today <= end:
+            paid_periods = paid // price
+            candidate = start + timedelta(days=int(paid_periods) * rental.period)
             if candidate < end:
                 next_payment = candidate
 
         def info_row(label: str, value: str, color: str | None = None) -> ft.Row:
+            """Создаёт строку формата «Название — Значение» для финансовой карточки."""
             return ft.Row(
                 [
                     ft.Text(label, color=ft.Colors.ON_SURFACE_VARIANT),
@@ -805,80 +902,8 @@ class RentalBuilder(Builder):
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             )
 
-        # ---- Карточка автомобиля ----
-        car_card = self.create_car_card(car, car.images)
-
-        # car_card = ft.Card(
-        #     content=ft.Container(
-        #         padding=15,
-        #         on_click=lambda _: self.page.run_task(
-        #             self.page.push_route, f"/cars/{data['car_id']}"
-        #         ),
-        #         content=ft.Row(
-        #             [
-        #                 ft.Image(
-        #                     src=data["photo"],
-        #                     width=90,
-        #                     height=90,
-        #                     fit=ft.BoxFit.COVER,
-        #                     border_radius=10,
-        #                     error_content=ft.Icon(ft.Icons.DIRECTIONS_CAR, size=48),
-        #                 )
-        #                 if data["photo"]
-        #                 else ft.Icon(ft.Icons.DIRECTIONS_CAR, size=48),
-        #                 ft.Column(
-        #                     [
-        #                         ft.Text(
-        #                             data["car_name"],
-        #                             size=18,
-        #                             weight=ft.FontWeight.BOLD,
-        #                         ),
-        #                         ft.Text(data["plate"], size=16),
-        #                     ],
-        #                     spacing=4,
-        #                 ),
-        #             ],
-        #             spacing=15,
-        #         ),
-        #     )
-        # )
-
-        # ---- Карточка водителя ----
-        tenant_card = self.create_tenant_card(tenant)
-
-        # debt_color = ft.Colors.RED_700 if tenant_debt > 0 else ft.Colors.GREEN_700
-        # tenant_card = ft.Card(
-        #     content=ft.Container(
-        #         padding=15,
-        #         content=ft.Column(
-        #             [
-        #                 ft.Row(
-        #                     [
-        #                         ft.Icon(ft.Icons.PERSON, size=32),
-        #                         ft.Text(
-        #                             data["tenant_name"],
-        #                             size=18,
-        #                             weight=ft.FontWeight.BOLD,
-        #                         ),
-        #                     ]
-        #                 ),
-        #                 ft.TextButton(
-        #                     data["tenant_phone"],
-        #                     icon=ft.Icons.PHONE,
-        #                     url=f"tel:{data['tenant_phone']}",
-        #                 ),
-        #                 info_row(
-        #                     localization.current_debt,  # новый ключ
-        #                     f"{tenant_debt:.2f} {localization.currency}",
-        #                     debt_color,
-        #                 ),
-        #             ],
-        #             spacing=6,
-        #         ),
-        #     )
-        # )
-
-        # ---- Финансы ----
+        # Карточка с финансовой информацией
+        currency = localization.currency
         balance_color = ft.Colors.GREEN_700 if balance >= 0 else ft.Colors.RED_700
         finance_card = ft.Card(
             content=ft.Container(
@@ -889,16 +914,16 @@ class RentalBuilder(Builder):
                         info_row(localization.start, f"{start:%d.%m.%Y}"),
                         info_row(localization.end, f"{end:%d.%m.%Y}"),
                         info_row(
-                            localization.balance,  # новый ключ
-                            f"{balance:+.2f} {localization.currency}",
+                            localization.balance,
+                            f"{balance:+.2f} {currency}",
                             balance_color,
                         ),
                         info_row(
-                            localization.total_cost,  # новый ключ
-                            f"{data['total']:.2f} {localization.currency}",
+                            localization.total_cost,
+                            f"{rental.total_cost:.2f} {currency}",
                         ),
                         info_row(
-                            localization.next_payment,  # новый ключ
+                            localization.next_payment,
                             f"{next_payment:%d.%m.%Y}" if next_payment else "—",
                         ),
                     ],
@@ -908,28 +933,28 @@ class RentalBuilder(Builder):
         )
 
         notes_block = (
-            ft.Text(data["notes"], italic=True) if data["notes"] else ft.Container()
+            ft.Text(rental.notes, italic=True) if rental.notes else ft.Container()
         )
 
-        # ---- Удаление с подтверждением ----
         async def confirm_delete(e: ft.ControlEvent) -> None:
+            """Удаляет аренду из базы данных после подтверждения и возвращает к списку."""
             with session_factory() as db:
                 rental_to_delete = db.get(Rental, rental_id)
                 if rental_to_delete:
                     db.delete(rental_to_delete)
                     db.commit()
-
             self.page.pop_dialog()
             self.get_complete_snack_bar()
             await self.page.push_route("/rentals")
 
         def close_dialog(e: ft.ControlEvent) -> None:
+            """Закрывает диалоговое окно подтверждения удаления."""
             self.page.pop_dialog()
 
         delete_dialog = ft.AlertDialog(
             modal=True,
-            title=ft.Text(localization.delete_rental_title),  # новый ключ
-            content=ft.Text(localization.delete_rental_confirm),  # новый ключ
+            title=ft.Text(localization.delete_rental_title),
+            content=ft.Text(localization.delete_rental_confirm),
             actions=[
                 ft.TextButton(localization.cancel, on_click=close_dialog),
                 ft.TextButton(
@@ -950,8 +975,13 @@ class RentalBuilder(Builder):
 
         content = ft.Column(
             [
-                ft.Text(
-                    f"📋 {localization.rental}", size=24, weight=ft.FontWeight.BOLD
+                ft.AppBar(
+                    leading=ft.Icons.ARROW_BACK,
+                    title=ft.Text(
+                        localization.rental,
+                        size=24,
+                        weight=ft.FontWeight.BOLD,
+                    ),
                 ),
                 car_card,
                 tenant_card,
@@ -961,9 +991,11 @@ class RentalBuilder(Builder):
             ],
             spacing=15,
         )
+
         return ft.View(
             route=f"/rentals/{rental_id}",
             navigation_bar=self.get_nav_bar(0),
+            scroll=ft.ScrollMode.AUTO,
             controls=[ft.Container(content=content, padding=20)],
         )
 

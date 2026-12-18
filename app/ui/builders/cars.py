@@ -1,10 +1,11 @@
 import logging
+from datetime import datetime
 
 import flet as ft
-from core.models import Car, session_factory
+from core.models import Car, CarStatus, Rental, session_factory
 from services.localization import localization
-from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import selectinload
 from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
@@ -16,7 +17,7 @@ class CarBuilder(Builder):
     def build_cars_view(self) -> ft.View:
         """Build the cars list view."""
         with session_factory() as db:
-            stmt = select(Car).options(joinedload(Car.images))
+            stmt = select(Car).options(selectinload(Car.images))
             cars_list = db.scalars(stmt).unique().all()
 
         fab = self.build_fab("/add_car", localization.add_car)
@@ -202,7 +203,7 @@ class CarBuilder(Builder):
             stmt = (
                 select(Car)
                 .where(Car.id == car_id)
-                .options(joinedload(Car.images), joinedload(Car.rentals))
+                .options(selectinload(Car.images), selectinload(Car.rentals))
             )
             car = db.scalars(stmt).unique().first()
 
@@ -215,7 +216,7 @@ class CarBuilder(Builder):
                     ft.Button(
                         localization.back,
                         icon=ft.Icons.ARROW_BACK,
-                        on_click=self.page.run_task(self.page.push_route, "/rentals"),
+                        on_click=lambda _: self.page.navigate("/rentals"),
                         align=ft.Alignment.CENTER,
                     ),
                 ],
@@ -358,74 +359,123 @@ class CarBuilder(Builder):
             icon=ft.Icons.ADD,
         )
 
-        car_info = ft.Column(
-            [
-                ft.Text(car.name, size=24, weight=ft.FontWeight.BOLD),
-                ft.Text(f"{localization.year_of_production}: {car.year}", size=16),
-                ft.Text(f"{localization.plate_number}: {car.plate_number}", size=16),
-                ft.Text(
-                    f"{localization.status}: {localization.__getattr__(car.status.value)}",
-                    size=16,
-                ),
-                ft.Text(
-                    f"{localization.notes}: {car.notes or localization.no_notes}",
-                    size=16,
-                ),
-            ],
-            spacing=5,
-        )
+        car_info = self.build_car_specs_card(car)
 
         active_rental_btn = ft.Container()
-        if hasattr(car, "rentals") and car.rentals:
+        if car.rentals:
             # Select the most recent lease chronologically assuming list preserves append order
             active_rental = car.rentals[-1]
             active_rental_btn = ft.Button(
                 f"{localization.current_rental} #{active_rental.id}",
                 icon=ft.Icons.KEY,
-                on_click=lambda _: self.page.run_task(
-                    self.page.push_route, f"/rentals/{active_rental.id}"
+                on_click=lambda _, r_id=active_rental.id: self.page.navigate(
+                    f"/rentals/{r_id}"
                 ),
                 icon_color=ft.Colors.PRIMARY,
             )
 
         # --- Диалог и кнопка удаления автомобиля ---
-        def close_car_dialog(e):
-            confirm_car_dialog.open = False
-            self.page.update()
-
-        async def delete_car_confirm(e):
-            # TODO: fix it so that EVERYTHING related is deleted
-            confirm_car_dialog.open = False
+        def open_car_remove_dialog(e: ft.ControlEvent) -> None:
+            """Проверяет историю машины и открывает либо полное удаление, либо архивацию."""
             with session_factory() as db:
-                db.delete(car)
-                db.commit()
+                # 1. Проверяем, есть ли вообще какие-либо аренды у этой машины
+                rentals_count = (
+                    db.scalar(
+                        select(func.count(Rental.id)).where(Rental.car_id == car.id)
+                    )
+                    or 0
+                )
+
+                # 2. Если аренды есть, проверяем, не идет ли одна из них прямо сейчас или в будущем
+                has_active_rentals = False
+                if rentals_count > 0:
+                    now = datetime.now()
+                    active_id = db.scalar(
+                        select(Rental.id)
+                        .where(
+                            and_(
+                                Rental.car_id == car.id,
+                                or_(Rental.end_date >= now, Rental.end_date.is_(None)),
+                            )
+                        )
+                        .limit(1)
+                    )
+                    has_active_rentals = active_id is not None
+
+            # Сценарий А: Машина сейчас в аренде — запрещаем любые действия
+            if has_active_rentals:
+                snack = ft.SnackBar(
+                    content=ft.Text(
+                        "⚠ Нельзя удалить или архивировать авто с активной арендой."
+                    ),
+                    bgcolor=ft.Colors.ERROR,
+                    open=True,
+                )
+                self.page.overlay.append(snack)
+                return
+
+            is_permanent_delete = rentals_count == 0
+
+            def close_dialog(ev: ft.ControlEvent) -> None:
+                """Закрывает диалог подтверждения."""
+                dialog.open = False
+                self.page.update()
+
+            async def confirm_action(ev: ft.ControlEvent) -> None:
+                """Выполняет полное удаление или перенос в архив."""
+                dialog.open = False
+                with session_factory() as db:
+                    db_car = db.get(Car, car.id)
+                    if db_car:
+                        if is_permanent_delete:
+                            # Удаляем полностью (фотографии удалятся каскадно, если настроен cascade)
+                            db.delete(db_car)
+                        else:
+                            # Переводим в архив, сохраняя финансовую историю
+                            db_car.status = CarStatus.ARCHIVED
+                        db.commit()
+
+                self.page.update()
+                await self.page.push_route("/cars")
+
+            # Настраиваем тексты и цвета диалога под выбранный сценарий
+            if is_permanent_delete:
+                dialog_title = "Удалить автомобиль?"
+                dialog_text = f"У {car.name} нет истории аренд. Запись и фотографии будут удалены безвозвратно."
+                confirm_label = "Удалить навсегда"
+                confirm_color = ft.Colors.ERROR
+            else:
+                dialog_title = "Перенести в архив?"
+                dialog_text = (
+                    f"У {car.name} есть история аренд ({rentals_count} шт.), поэтому полное удаление недоступно. "
+                    "Автомобиль скроется из списков и календаря, но сохранится в финансовой статистике."
+                )
+                confirm_label = "В архив"
+                confirm_color = ft.Colors.ORANGE_600
+
+            dialog = ft.AlertDialog(
+                title=ft.Text(dialog_title),
+                content=ft.Text(dialog_text),
+                actions=[
+                    ft.TextButton(localization.back, on_click=close_dialog),
+                    ft.TextButton(
+                        confirm_label,
+                        on_click=confirm_action,
+                        style=ft.ButtonStyle(color=confirm_color),
+                    ),
+                ],
+            )
+
+            if dialog not in self.page.overlay:
+                self.page.overlay.append(dialog)
+            dialog.open = True
             self.page.update()
-            await self.page.push_route("/cars")
 
-        confirm_car_dialog = ft.AlertDialog(
-            title=ft.Text("Удалить автомобиль?"),
-            content=ft.Text(f"Вы точно хотите удалить {car.name}?"),
-            actions=[
-                ft.TextButton(localization.back, on_click=close_car_dialog),
-                ft.TextButton(
-                    "Удалить",
-                    on_click=delete_car_confirm,
-                    style=ft.ButtonStyle(color=ft.Colors.ERROR),
-                ),
-            ],
-        )
-
-        def open_car_delete_dialog(e):
-            if confirm_car_dialog not in self.page.overlay:
-                self.page.overlay.append(confirm_car_dialog)
-            confirm_car_dialog.open = True
-            self.page.update()
-
-        delete_car_button = ft.IconButton(
-            icon=ft.Icons.DELETE_OUTLINE,
-            icon_color=ft.Colors.ERROR,
-            tooltip="Удалить авто",
-            on_click=open_car_delete_dialog,
+        remove_car_button = ft.IconButton(
+            icon=ft.Icons.ARCHIVE_OUTLINED,
+            icon_color=ft.Colors.ORANGE_600,
+            tooltip="Перенести в архив",
+            on_click=open_car_remove_dialog,
         )
 
         # TODO: больше функций редактирования
@@ -436,7 +486,7 @@ class CarBuilder(Builder):
                 ft.AppBar(
                     title=ft.Text(f"{localization.car_details} #{car_id}"),
                     leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
-                    actions=[delete_car_button],
+                    actions=[remove_car_button],
                 ),
                 ft.Container(
                     content=ft.Column(
@@ -454,4 +504,101 @@ class CarBuilder(Builder):
                     expand=True,
                 ),
             ],
+        )
+
+    @staticmethod
+    def build_car_specs_card(car: Car) -> ft.Container:
+        """Строит визуальную карточку основных характеристик автомобиля.
+
+        Args:
+            car: Объект модели Car.
+
+        Returns:
+            Контейнер со структурированными характеристиками и бейджем статуса.
+        """
+        status_colors = {
+            "active": ft.Colors.GREEN_500,
+            "rented": ft.Colors.BLUE_500,
+            "maintenance": ft.Colors.ORANGE_500,
+            "archived": ft.Colors.GREY_500,
+            "other": ft.Colors.GREY_500,
+        }
+        badge_color = status_colors.get(car.actual_status, ft.Colors.BLUE_GREY_500)
+        status_label = getattr(localization, car.actual_status)
+
+        def spec_row(icon: str, label: str, value: str) -> ft.Row:
+            """Формирует одну строку характеристики с иконкой и выравниванием по краям."""
+            return ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                controls=[
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            ft.Icon(icon, size=18, color=ft.Colors.GREY_500),
+                            ft.Text(label, size=14, color=ft.Colors.GREY_600),
+                        ],
+                    ),
+                    ft.Text(value, size=14, weight=ft.FontWeight.W_600),
+                ],
+            )
+
+        return ft.Container(
+            padding=16,
+            border_radius=12,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            content=ft.Column(
+                spacing=12,
+                controls=[
+                    # Шапка карточки: Название + цветной бейдж статуса
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        controls=[
+                            ft.Text(
+                                car.name,
+                                size=22,
+                                weight=ft.FontWeight.BOLD,
+                                expand=True,
+                            ),
+                            ft.Container(
+                                content=ft.Text(
+                                    status_label,
+                                    color=ft.Colors.WHITE,
+                                    size=12,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                bgcolor=badge_color,
+                                padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                                border_radius=16,
+                            ),
+                        ],
+                    ),
+                    ft.Divider(height=1),
+                    spec_row(
+                        ft.Icons.CONFIRMATION_NUMBER_OUTLINED,
+                        localization.plate_number,
+                        f"{car.plate_number} {car.region_code}",
+                    ),
+                    spec_row(
+                        ft.Icons.CALENDAR_TODAY_OUTLINED,
+                        localization.year_of_production,
+                        str(car.year),
+                    ),
+                    ft.Divider(height=1),
+                    # Блок заметок
+                    ft.Column(
+                        spacing=4,
+                        controls=[
+                            ft.Text(
+                                localization.notes, size=12, color=ft.Colors.GREY_500
+                            ),
+                            ft.Text(
+                                car.notes or localization.no_notes,
+                                size=14,
+                                italic=not bool(car.notes),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
         )

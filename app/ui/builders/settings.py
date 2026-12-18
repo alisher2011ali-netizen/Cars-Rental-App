@@ -104,7 +104,7 @@ class SettingsBuilder(Builder):
                         ft.DropdownOption(key="light", text=localization.light),
                         ft.DropdownOption(key="dark", text=localization.dark),
                     ],
-                    value="system",
+                    value=self.page.theme_mode,
                     width=200,
                     on_select=on_theme_mode_change,
                 ),

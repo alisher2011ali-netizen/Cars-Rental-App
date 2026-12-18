@@ -47,6 +47,7 @@ class CarStatus(str, enum.Enum):
     rented = "rented"
     maintance = "maintance"
     other = "other"
+    archived = "archived"
 
 
 class RentalStatus(str, enum.Enum):
@@ -140,6 +141,28 @@ class Car(Base):
         foreign_keys=[Image.object_id],
         viewonly=True,
     )
+
+    @property
+    def actual_status(self) -> CarStatus:
+        """Возвращает реальный статус авто с учетом текущих аренд.
+
+        Returns:
+            CarStatus.RENTED, если машина сейчас в аренде, иначе ручной статус из БД.
+        """
+        now = datetime.now()
+
+        # 1. Проверяем, есть ли активная аренда прямо сейчас
+        is_currently_rented = any(
+            rental.start_date <= now
+            and (rental.end_date is None or rental.end_date >= now)
+            for rental in self.rentals
+        )
+        if is_currently_rented:
+            return CarStatus.rented
+
+        # 2. Если аренды нет — возвращаем установленный вручную статус
+        # (maintenance, other или available)
+        return self.status
 
 
 class Tenant(Base):

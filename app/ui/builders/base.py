@@ -62,8 +62,7 @@ class Builder:
         """Возвращает на предыдущий экран из истории или на главную, если история пуста."""
         if len(self.page.views) > 1:
             self.page.views.pop()
-            top_view = self.page.views[-1]
-            await self.page.push_route(top_view.route)
+            self.page.update()
         else:
             await self.page.push_route("/rentals")
 
@@ -314,8 +313,8 @@ class Builder:
                                         ft.TextButton(
                                             button_text,
                                             icon=ft.Icons.ADD,
-                                            on_click=lambda _: self.page.run_task(
-                                                self.page.push_route, button_route
+                                            on_click=lambda _: self.page.navigate(
+                                                button_route
                                             ),
                                             align=ft.Alignment.CENTER,
                                         ),
@@ -336,7 +335,7 @@ class Builder:
     def build_fab(self, route: str, text: str) -> ft.FloatingActionButton:
         return ft.FloatingActionButton(
             icon=ft.Icons.ADD,
-            on_click=lambda _: self.page.run_task(self.page.push_route, route),
+            on_click=lambda _: self.page.navigate(route),
             tooltip=ft.Tooltip(text),
         )
 

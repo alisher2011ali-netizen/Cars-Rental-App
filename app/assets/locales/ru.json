@@ -98,5 +98,14 @@
   "next_payment": "Следующая оплата",
   "settings": "Настройки",
   "word_language": "Язык",
-  "word_currency": "Валюта"
+  "word_currency": "Валюта",
+  "rented": "В Аренде",
+  "maintance": "В Ремонте",
+  "rental": "Аренда",
+  "balance": "Оплачено",
+  "total_cost": "Общая сумма",
+  "theme": "Тема",
+  "default": "По умолчанию",
+  "light": "Светлая",
+  "dark": "Темная"
 }
