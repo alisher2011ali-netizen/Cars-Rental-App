@@ -32,6 +32,7 @@ async def main(page: ft.Page) -> None:
         page.theme_mode = await prefs.get("theme_mode")
         ui = UIRouter(page)
         await ui.build()
+        logger.info("Application UI initialized.")
 
     except Exception:
         logger.exception("An unexpected error occurred while running the app.")

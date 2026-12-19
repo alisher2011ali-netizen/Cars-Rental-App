@@ -1,4 +1,5 @@
 import enum
+import logging
 import os
 from datetime import datetime
 from decimal import Decimal
@@ -26,6 +27,8 @@ from sqlalchemy.orm import (
 )
 
 db_path = os.path.join(config.app_data_path, "main.db")
+
+logger = logging.getLogger(__name__)
 
 engine = create_engine(f"sqlite:///{db_path}", echo=False)
 session_factory = sessionmaker(bind=engine)
@@ -313,13 +316,19 @@ class Payment(Base):
 
 def init_db() -> None:
     """Create database."""
-    Base.metadata.create_all(engine)
-    with engine.begin() as conn:
-        cols = {
-            row[1]
-            for row in conn.exec_driver_sql("PRAGMA table_info(tenants)").fetchall()
-        }
-        if "is_archived" not in cols:
-            conn.exec_driver_sql(
-                "ALTER TABLE tenants ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT 0"
-            )
+    try:
+        Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            cols = {
+                row[1]
+                for row in conn.exec_driver_sql("PRAGMA table_info(tenants)").fetchall()
+            }
+            if "is_archived" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE tenants ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT 0"
+                )
+                logger.info("Migrated tenants table: added is_archived column.")
+        logger.info(f"Database initialized at {db_path}")
+    except Exception:
+        logger.exception(f"Failed to initialize database at {db_path}")
+        raise

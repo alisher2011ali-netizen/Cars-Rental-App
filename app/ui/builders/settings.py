@@ -1,6 +1,10 @@
+import logging
+
 import flet as ft
 from services.localization import localization
 from ui.builders.base import Builder
+
+logger = logging.getLogger(__name__)
 
 
 class SettingsBuilder(Builder):
@@ -17,27 +21,38 @@ class SettingsBuilder(Builder):
         """
 
         async def on_language_change(e: ft.ControlEvent) -> None:
-            selected_language = e.control.value
-            await self.prefs.set("language_code", selected_language)
-            localization.language = selected_language
-            localization.load_lang(selected_language)
+            try:
+                selected_language = e.control.value
+                await self.prefs.set("language_code", selected_language)
+                localization.language = selected_language
+                localization.load_lang(selected_language)
+                logger.info(f"Language changed to '{selected_language}'.")
 
-            # Rebuild the current view immediately so the newly loaded translation strings take effect across all labels
-            self.page.views.clear()
-            self.page.views.append(self.build_settings_view())
+                # Rebuild the current view immediately so the newly loaded translation strings take effect across all labels
+                self.page.views.clear()
+                self.page.views.append(self.build_settings_view())
+            except Exception:
+                logger.exception("Failed to change language in settings.")
 
         async def on_currency_change(e: ft.ControlEvent) -> None:
-            selected_currency = e.control.value
-            await self.prefs.set("currency", selected_currency)
-            localization.currency = selected_currency
-            localization.currency = selected_currency
+            try:
+                selected_currency = e.control.value
+                await self.prefs.set("currency", selected_currency)
+                localization.currency = selected_currency
+                logger.info(f"Currency changed to '{selected_currency}'.")
+            except Exception:
+                logger.exception("Failed to change currency in settings.")
 
         async def on_theme_mode_change(e: ft.ControlEvent) -> None:
-            selected_theme_mode = e.control.value
-            await self.prefs.set("theme_mode", selected_theme_mode)
-            self.page.theme_mode = selected_theme_mode
-            self.page.views.clear()
-            self.page.views.append(self.build_settings_view())
+            try:
+                selected_theme_mode = e.control.value
+                await self.prefs.set("theme_mode", selected_theme_mode)
+                self.page.theme_mode = selected_theme_mode
+                logger.info(f"Theme mode changed to '{selected_theme_mode}'.")
+                self.page.views.clear()
+                self.page.views.append(self.build_settings_view())
+            except Exception:
+                logger.exception("Failed to change theme mode in settings.")
 
         title = ft.AppBar(
             leading=ft.Icon(

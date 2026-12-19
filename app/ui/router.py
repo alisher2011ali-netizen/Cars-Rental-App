@@ -39,7 +39,9 @@ class UIRouter:
         self.page.navigation_bar = self.builder.get_nav_bar(0)
         try:
             # Check for non-False values to treat an unset preference key (None) as a first-launch event
-            if await self.builder.prefs.get("is_first_launch") != False:
+            is_first_launch = await self.builder.prefs.get("is_first_launch") != False
+            logger.info(f"Router build started (first_launch={is_first_launch}).")
+            if is_first_launch:
                 await self.builder.prefs.set("is_first_launch", True)
                 view = WelcomeBuilder(self.page).build_welcome_view()
 
@@ -98,6 +100,7 @@ class UIRouter:
                     case "/add_payment":
                         view = FinanceBuilder(self.page).build_add_payment_view()
                     case _:
+                        logger.warning(f"Unknown route '{e.route}', falling back to /rentals.")
                         is_root_route = True
                         view = RentalBuilder(self.page).build_rentals_view()
         except Exception as ex:
@@ -115,15 +118,19 @@ class UIRouter:
 
             self.page.views.append(view)
             self.page.update()
+            logger.info(f"Navigated to route '{e.route}'.")
         except Exception:
-            logger.exception("An error occurred while updating the page.")
+            logger.exception(f"An error occurred while updating the page for route '{e.route}'.")
 
     def view_pop(self, e: ft.ViewPopEvent) -> None:
         """Handle Android system Back button / edge swipe."""
-        if len(self.page.views) > 1:
-            self.page.views.pop()
-            top_view = self.page.views[-1]
-            self.page.go(top_view.route)
+        try:
+            if len(self.page.views) > 1:
+                self.page.views.pop()
+                top_view = self.page.views[-1]
+                self.page.go(top_view.route)
+        except Exception:
+            logger.exception("An error occurred while handling view_pop.")
 
     def _build_error_view(self, ex_str: str, route: str) -> ft.View:
         """Build the error view with information about exception."""

@@ -112,6 +112,9 @@ class TenantBuilder(Builder):
             phone_number = phone_input.value.strip()
 
             if not name or not phone_number:
+                logger.warning(
+                    "Tenant creation validation failed: empty name or phone_number."
+                )
                 if not name:
                     name_input.border = self.red_border
                 else:
@@ -125,34 +128,39 @@ class TenantBuilder(Builder):
                 self.page.update(name_input, phone_input)
                 return
 
-            with session_factory() as db:
-                new_tenant = Tenant(
-                    name=name_input.value.strip(),
-                    phone_number=phone_input.value,
-                    debt_sum=float(debt_sum_input.value)
-                    if debt_sum_input.value
-                    else 0.0,
-                )
-                db.add(new_tenant)
-                db.commit()
-                db.refresh(new_tenant)
-
-            logger.info(f"New TENANT created. ID: {new_tenant.id}")
-
-            if avatar_path:
-                await self.connector.save_image(
-                    image_path=avatar_path,
-                    object_id=new_tenant.id,
-                    img_type="tenant_avatar",
-                )
-            if doc_paths:
-                for path in doc_paths:
-                    await self.connector.save_image(
-                        image_path=path, object_id=new_tenant.id, img_type="tenant_doc"
+            try:
+                with session_factory() as db:
+                    new_tenant = Tenant(
+                        name=name_input.value.strip(),
+                        phone_number=phone_input.value,
+                        debt_sum=float(debt_sum_input.value)
+                        if debt_sum_input.value
+                        else 0.0,
                     )
+                    db.add(new_tenant)
+                    db.commit()
+                    db.refresh(new_tenant)
 
-            self.get_complete_snack_bar()
-            await self.page.push_route("/tenants")
+                logger.info(f"New TENANT created. ID: {new_tenant.id}")
+
+                if avatar_path:
+                    await self.connector.save_image(
+                        image_path=avatar_path,
+                        object_id=new_tenant.id,
+                        img_type="tenant_avatar",
+                    )
+                if doc_paths:
+                    for path in doc_paths:
+                        await self.connector.save_image(
+                            image_path=path,
+                            object_id=new_tenant.id,
+                            img_type="tenant_doc",
+                        )
+
+                self.get_complete_snack_bar()
+                await self.page.push_route("/tenants")
+            except Exception:
+                logger.exception(f"Failed to save new tenant '{name}'.")
 
         open_gallery = self.build_image_gallery(doc_paths)
 
@@ -250,6 +258,9 @@ class TenantBuilder(Builder):
             tenant = db.scalars(stmt).unique().first()
 
         if not tenant:
+            logger.warning(
+                f"Tenant ID={tenant_id} not found when building details view."
+            )
             return ft.View(
                 route=f"/tenants/{tenant_id}",
                 controls=[
@@ -333,6 +344,9 @@ class TenantBuilder(Builder):
                     has_active_rentals = active_id is not None
 
             if has_active_rentals:
+                logger.warning(
+                    f"Blocked deletion/archiving of tenant ID={tenant.id}: active rental exists."
+                )
                 snack = ft.SnackBar(
                     content=ft.Text(
                         "⚠ Нельзя удалить или архивировать водителя с активной арендой."
@@ -353,37 +367,49 @@ class TenantBuilder(Builder):
             async def confirm_action(ev: ft.ControlEvent) -> None:
                 dialog.open = False
                 image_paths: list[str] = []
-                with session_factory() as db:
-                    db_tenant = db.get(Tenant, tenant.id)
-                    if db_tenant:
-                        if is_permanent_delete:
-                            tenant_imgs = db.scalars(
-                                select(Image).where(
-                                    and_(
-                                        Image.object_id == tenant.id,
-                                        Image.type.in_(
-                                            [
-                                                ImageType.tenant_avatar,
-                                                ImageType.tenant_doc,
-                                            ]
-                                        ),
+                try:
+                    with session_factory() as db:
+                        db_tenant = db.get(Tenant, tenant.id)
+                        if db_tenant:
+                            if is_permanent_delete:
+                                tenant_imgs = db.scalars(
+                                    select(Image).where(
+                                        and_(
+                                            Image.object_id == tenant.id,
+                                            Image.type.in_(
+                                                [
+                                                    ImageType.tenant_avatar,
+                                                    ImageType.tenant_doc,
+                                                ]
+                                            ),
+                                        )
                                     )
-                                )
-                            ).all()
-                            for img in tenant_imgs:
-                                image_paths.append(img.path)
-                                db.delete(img)
-                            db.delete(db_tenant)
+                                ).all()
+                                for img in tenant_imgs:
+                                    image_paths.append(img.path)
+                                    db.delete(img)
+                                db.delete(db_tenant)
+                            else:
+                                db_tenant.is_archived = True
+                            db.commit()
+                            logger.info(
+                                f"Tenant ID={tenant.id} {'permanently deleted' if is_permanent_delete else 'archived'}."
+                            )
                         else:
-                            db_tenant.is_archived = True
-                        db.commit()
+                            logger.warning(
+                                f"Tenant ID={tenant.id} not found during {'deletion' if is_permanent_delete else 'archiving'}."
+                            )
 
-                for path in image_paths:
-                    if path:
-                        Path(path).unlink(missing_ok=True)
+                    for path in image_paths:
+                        if path:
+                            Path(path).unlink(missing_ok=True)
 
-                self.page.update()
-                await self.page.push_route("/tenants")
+                    self.page.update()
+                    await self.page.push_route("/tenants")
+                except Exception:
+                    logger.exception(
+                        f"Failed to remove/archive tenant ID={tenant.id}."
+                    )
 
             if is_permanent_delete:
                 dialog_title = "Удалить водителя?"
@@ -707,6 +733,9 @@ class TenantBuilder(Builder):
             name_field.border = self.black_border if name else self.red_border
             phone_field.border = self.black_border if phone else self.red_border
             if not name or not phone:
+                logger.warning(
+                    f"Tenant ID={tenant.id} edit validation failed: empty name or phone."
+                )
                 self.page.update()
                 return
 
@@ -715,6 +744,9 @@ class TenantBuilder(Builder):
                 debt_field.border = self.black_border
                 error_text.visible = False
             except InvalidOperation:
+                logger.warning(
+                    f"Tenant ID={tenant.id} edit rejected: invalid debt '{debt_str}'."
+                )
                 debt_field.border = self.red_border
                 error_text.value = localization.amount_only_can_be_digit
                 error_text.visible = True
@@ -722,60 +754,69 @@ class TenantBuilder(Builder):
                 return
 
             old_avatar_paths: list[str] = []
-            with session_factory() as db:
-                tenant_to_update = db.get(Tenant, tenant.id)
-                if tenant_to_update is None:
-                    snack = ft.SnackBar(
-                        ft.Text(localization.tenant_not_found),
-                        bgcolor=ft.Colors.RED_500,
-                        open=True,
-                    )
-                    self.page.overlay.append(snack)
-                    self.page.update()
-                    return
+            try:
+                with session_factory() as db:
+                    tenant_to_update = db.get(Tenant, tenant.id)
+                    if tenant_to_update is None:
+                        logger.warning(
+                            f"Tenant ID={tenant.id} not found during profile edit."
+                        )
+                        snack = ft.SnackBar(
+                            ft.Text(localization.tenant_not_found),
+                            bgcolor=ft.Colors.RED_500,
+                            open=True,
+                        )
+                        self.page.overlay.append(snack)
+                        self.page.update()
+                        return
 
-                tenant_to_update.name = name
-                tenant_to_update.phone_number = phone
-                tenant_to_update.debt_sum = debt_value
+                    tenant_to_update.name = name
+                    tenant_to_update.phone_number = phone
+                    tenant_to_update.debt_sum = debt_value
+
+                    if avatar_path:
+                        old_avatars = db.scalars(
+                            select(Image).where(
+                                and_(
+                                    Image.object_id == tenant.id,
+                                    Image.type == ImageType.tenant_avatar,
+                                )
+                            )
+                        ).all()
+                        for old_img in old_avatars:
+                            old_avatar_paths.append(old_img.path)
+                            db.delete(old_img)
+
+                    db.commit()
 
                 if avatar_path:
-                    old_avatars = db.scalars(
-                        select(Image).where(
-                            and_(
-                                Image.object_id == tenant.id,
-                                Image.type == ImageType.tenant_avatar,
-                            )
-                        )
-                    ).all()
-                    for old_img in old_avatars:
-                        old_avatar_paths.append(old_img.path)
-                        db.delete(old_img)
-
-                db.commit()
-
-            if avatar_path:
-                for old_path in old_avatar_paths:
-                    Path(old_path).unlink(missing_ok=True)
-                await self.connector.save_image(
-                    image_path=avatar_path,
-                    object_id=tenant.id,
-                    img_type="tenant_avatar",
-                )
-
-            with session_factory() as db:
-                stmt = (
-                    select(Tenant)
-                    .where(Tenant.id == tenant.id)
-                    .options(
-                        selectinload(Tenant.avatar),
-                        selectinload(Tenant.docs),
-                        selectinload(Tenant.rentals),
+                    for old_path in old_avatar_paths:
+                        Path(old_path).unlink(missing_ok=True)
+                    await self.connector.save_image(
+                        image_path=avatar_path,
+                        object_id=tenant.id,
+                        img_type="tenant_avatar",
                     )
-                )
-                updated_tenant = db.scalars(stmt).unique().first()
 
-            if updated_tenant is not None:
-                on_saved(updated_tenant)
+                with session_factory() as db:
+                    stmt = (
+                        select(Tenant)
+                        .where(Tenant.id == tenant.id)
+                        .options(
+                            selectinload(Tenant.avatar),
+                            selectinload(Tenant.docs),
+                            selectinload(Tenant.rentals),
+                        )
+                    )
+                    updated_tenant = db.scalars(stmt).unique().first()
+
+                logger.info(
+                    f"Updated tenant ID={tenant.id} (avatar_changed={bool(avatar_path)})."
+                )
+                if updated_tenant is not None:
+                    on_saved(updated_tenant)
+            except Exception:
+                logger.exception(f"Failed to update tenant ID={tenant.id}.")
 
         save_button = ft.Button(
             localization.save,

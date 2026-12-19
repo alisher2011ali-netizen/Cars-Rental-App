@@ -453,6 +453,9 @@ class RentalBuilder(Builder):
             ]
 
         if not cars or not tenants:
+            logger.warning(
+                f"Cannot open add_rental view: cars={len(cars)}, tenants={len(tenants)}."
+            )
             snack = ft.SnackBar(
                 ft.Text(localization.no_cars_or_tenants),
                 bgcolor=ft.Colors.RED_500,
@@ -671,39 +674,49 @@ class RentalBuilder(Builder):
             car_id = int(car_dropdown.value)
             tenant_id = int(tenant_dropdown.value)
             # Проверка пересечения с существующими арендами этой машины
-            with session_factory() as db:
-                available, error_code = self.is_car_available(
-                    db, car_id, data["start"], data["end"]
-                )
-
-                if not available:
-                    form_error.value = getattr(
-                        localization,
-                        error_code,
-                        localization.car_unavailable,  # запасной текст по умолчанию
+            try:
+                with session_factory() as db:
+                    available, error_code = self.is_car_available(
+                        db, car_id, data["start"], data["end"]
                     )
-                    form_error.visible = True
-                    return
 
-                new_rental = Rental(
-                    car_id=car_id,
-                    tenant_id=tenant_id,
-                    start_date=data["start"],
-                    end_date=data["end"],
-                    period=data["period"],
-                    price_per_period=data["price"],
-                    total_cost=data["total"],
-                    notes=notes_field.value or None,
+                    if not available:
+                        logger.warning(
+                            f"Rental creation blocked for car_id={car_id}, tenant_id={tenant_id}: {error_code}."
+                        )
+                        form_error.value = getattr(
+                            localization,
+                            error_code,
+                            localization.car_unavailable,  # запасной текст по умолчанию
+                        )
+                        form_error.visible = True
+                        return
+
+                    new_rental = Rental(
+                        car_id=car_id,
+                        tenant_id=tenant_id,
+                        start_date=data["start"],
+                        end_date=data["end"],
+                        period=data["period"],
+                        price_per_period=data["price"],
+                        total_cost=data["total"],
+                        notes=notes_field.value or None,
+                    )
+
+                    db.add(new_rental)
+                    db.commit()
+                    db.refresh(new_rental)
+
+                logger.info(
+                    f"New RENTAL created. ID: {new_rental.id} (car_id={car_id}, tenant_id={tenant_id})."
                 )
 
-                db.add(new_rental)
-                db.commit()
-                db.refresh(new_rental)
-
-            logger.info(f"New RENTAL created. ID: {new_rental.id}")
-
-            self.get_complete_snack_bar()
-            await self.page.push_route("/rentals")
+                self.get_complete_snack_bar()
+                await self.page.push_route("/rentals")
+            except Exception:
+                logger.exception(
+                    f"Failed to create rental for car_id={car_id}, tenant_id={tenant_id}."
+                )
 
         save_button = ft.Button(
             localization.save, icon=ft.Icons.SAVE, on_click=on_click_save
@@ -749,6 +762,7 @@ class RentalBuilder(Builder):
             # Загружаем аренду; если не найдена — показываем уведомление и возвращаем список аренд
             rental = db.get(Rental, rental_id)
             if rental is None:
+                logger.warning(f"Rental ID={rental_id} not found when building details view.")
                 snack = ft.SnackBar(
                     ft.Text(localization.rental_not_found),
                     bgcolor=ft.Colors.RED_500,
@@ -954,15 +968,26 @@ class RentalBuilder(Builder):
         async def confirm_delete(e: ft.ControlEvent) -> None:
             """Удаляет аренду из базы данных после подтверждения и возвращает к списку."""
             if (confirm_input.value or "").strip() != confirm_word:
+                logger.warning(
+                    f"Rental ID={rental_id} deletion rejected: confirmation word mismatch."
+                )
                 return
-            with session_factory() as db:
-                rental_to_delete = db.get(Rental, rental_id)
-                if rental_to_delete:
-                    db.delete(rental_to_delete)
-                    db.commit()
-            self.page.pop_dialog()
-            self.page.overlay.append(self.build_snack_bar("Аренда удалена"))
-            await self.page.push_route("/rentals")
+            try:
+                with session_factory() as db:
+                    rental_to_delete = db.get(Rental, rental_id)
+                    if rental_to_delete:
+                        db.delete(rental_to_delete)
+                        db.commit()
+                        logger.info(f"Rental ID={rental_id} deleted.")
+                    else:
+                        logger.warning(
+                            f"Rental ID={rental_id} not found during deletion."
+                        )
+                self.page.pop_dialog()
+                self.page.overlay.append(self.build_snack_bar("Аренда удалена"))
+                await self.page.push_route("/rentals")
+            except Exception:
+                logger.exception(f"Failed to delete rental ID={rental_id}.")
 
         def close_dialog(e: ft.ControlEvent) -> None:
             """Закрывает диалоговое окно подтверждения удаления."""

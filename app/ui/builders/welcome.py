@@ -1,6 +1,10 @@
+import logging
+
 import flet as ft
 from services.localization import localization
 from ui.builders.base import Builder
+
+logger = logging.getLogger(__name__)
 
 
 class WelcomeBuilder(Builder):
@@ -13,20 +17,27 @@ class WelcomeBuilder(Builder):
         """Build the first meeting view."""
 
         async def on_language_change(e: ft.ControlEvent) -> None:
-            selected_language = e.control.value
-            await self.prefs.set("language_code", selected_language)
-            localization.language = selected_language
-            localization.load_lang(selected_language)
+            try:
+                selected_language = e.control.value
+                await self.prefs.set("language_code", selected_language)
+                localization.language = selected_language
+                localization.load_lang(selected_language)
+                logger.info(f"Welcome screen language set to '{selected_language}'.")
 
-            # Rebuild the current view immediately so the newly loaded translation strings take effect across all labels
-            self.page.views.clear()
-            self.page.views.append(self.build_welcome_view())
+                # Rebuild the current view immediately so the newly loaded translation strings take effect across all labels
+                self.page.views.clear()
+                self.page.views.append(self.build_welcome_view())
+            except Exception:
+                logger.exception("Failed to change language on welcome screen.")
 
         async def on_currency_change(e: ft.ControlEvent) -> None:
-            selected_currency = e.control.value
-            await self.prefs.set("currency", selected_currency)
-            localization.currency = selected_currency
-            localization.currency = selected_currency
+            try:
+                selected_currency = e.control.value
+                await self.prefs.set("currency", selected_currency)
+                localization.currency = selected_currency
+                logger.info(f"Welcome screen currency set to '{selected_currency}'.")
+            except Exception:
+                logger.exception("Failed to change currency on welcome screen.")
 
         title = ft.AppBar(
             leading=ft.Icon(
@@ -113,5 +124,9 @@ class WelcomeBuilder(Builder):
         )
 
     async def _on_continue(self, e: ft.ControlEvent) -> None:
-        await self.prefs.set("is_first_launch", False)
-        await self.page.push_route("/cars")
+        try:
+            await self.prefs.set("is_first_launch", False)
+            logger.info("First launch setup completed, navigating to /cars.")
+            await self.page.push_route("/cars")
+        except Exception:
+            logger.exception("Failed to complete welcome screen setup.")

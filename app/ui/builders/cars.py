@@ -118,6 +118,7 @@ class CarBuilder(Builder):
             try:
                 year = int(year_str)
             except ValueError:
+                logger.warning(f"Car creation rejected: invalid year '{year_str}'.")
                 snack = ft.SnackBar(
                     ft.Text("⚠ Укажите год цифрами."),
                     bgcolor=ft.Colors.RED_500,
@@ -129,28 +130,31 @@ class CarBuilder(Builder):
             plate_num = plate_num_input.value.strip()
             region_code = region_code_input.value.strip()
 
-            with session_factory() as db:
-                new_car = Car(
-                    name=name,
-                    year=year,
-                    plate_number=plate_num or None,
-                    region_code=region_code or None,
-                )
-                db.add(new_car)
-                db.commit()
-                db.refresh(new_car)
+            try:
+                with session_factory() as db:
+                    new_car = Car(
+                        name=name,
+                        year=year,
+                        plate_number=plate_num or None,
+                        region_code=region_code or None,
+                    )
+                    db.add(new_car)
+                    db.commit()
+                    db.refresh(new_car)
 
-            logger.info(f"New CAR added. ID: {new_car.id}")
+                logger.info(f"New CAR added. ID: {new_car.id}")
 
-            for image_path in selected_images_paths:
-                await self.connector.save_image(
-                    image_path=image_path,
-                    object_id=new_car.id,
-                    img_type="car_photo",
-                )
+                for image_path in selected_images_paths:
+                    await self.connector.save_image(
+                        image_path=image_path,
+                        object_id=new_car.id,
+                        img_type="car_photo",
+                    )
 
-            self.get_complete_snack_bar()
-            await self.page.push_route("/cars")
+                self.get_complete_snack_bar()
+                await self.page.push_route("/cars")
+            except Exception:
+                logger.exception(f"Failed to save new car '{name}'.")
 
         async def on_plate_num_input_change(e: ft.ControlEvent):
             if len(e.control.value) == 6:
@@ -214,6 +218,7 @@ class CarBuilder(Builder):
             car = db.scalars(stmt).first()
 
         if not car:
+            logger.warning(f"Car ID={car_id} not found when building details view.")
             return ft.View(
                 route=f"/cars/{car_id}",
                 controls=[
@@ -272,24 +277,28 @@ class CarBuilder(Builder):
         file_picker = ft.FilePicker()
 
         async def on_add_photo_click(e: ft.ControlEvent) -> None:
-            files = await file_picker.pick_files(
-                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
-            )
-            if not files:
-                return
-
-            for file in files:
-                await self.connector.save_image(
-                    image_path=file.path, object_id=car.id, img_type="car_photo"
+            try:
+                files = await file_picker.pick_files(
+                    allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
                 )
+                if not files:
+                    return
 
-            persist_notes()
-            new_view = self.build_car_details_view(car.id)
-            if self.page.views:
-                self.page.views[-1] = new_view
-            else:
-                self.page.views.append(new_view)
-            self.page.update()
+                for file in files:
+                    await self.connector.save_image(
+                        image_path=file.path, object_id=car.id, img_type="car_photo"
+                    )
+
+                logger.info(f"Added {len(files)} photo(s) to car ID={car.id}.")
+                persist_notes()
+                new_view = self.build_car_details_view(car.id)
+                if self.page.views:
+                    self.page.views[-1] = new_view
+                else:
+                    self.page.views.append(new_view)
+                self.page.update()
+            except Exception:
+                logger.exception(f"Failed to add photo(s) to car ID={car.id}.")
 
         add_photo_btn = ft.Button(
             localization.add_photo, icon=ft.Icons.ADD, on_click=on_add_photo_click
@@ -338,6 +347,9 @@ class CarBuilder(Builder):
 
             # Сценарий А: Машина сейчас в аренде — запрещаем любые действия
             if has_active_rentals:
+                logger.warning(
+                    f"Blocked deletion/archiving of car ID={car.id}: active rentals exist."
+                )
                 snack = ft.SnackBar(
                     content=ft.Text(
                         "⚠ Нельзя удалить или архивировать авто с активной арендой."
@@ -359,36 +371,46 @@ class CarBuilder(Builder):
                 """Выполняет полное удаление или перенос в архив."""
                 dialog.open = False
                 image_paths: list[str] = []
-                with session_factory() as db:
-                    db_car = db.get(Car, car.id)
-                    if db_car:
-                        if is_permanent_delete:
-                            # Удаляем полностью вместе со связанными изображениями и файлами
-                            car_imgs = db.scalars(
-                                select(Image).where(
-                                    and_(
-                                        Image.object_id == car.id,
-                                        Image.type.in_(
-                                            [ImageType.car_photo, ImageType.car_doc]
-                                        ),
+                try:
+                    with session_factory() as db:
+                        db_car = db.get(Car, car.id)
+                        if db_car:
+                            if is_permanent_delete:
+                                # Удаляем полностью вместе со связанными изображениями и файлами
+                                car_imgs = db.scalars(
+                                    select(Image).where(
+                                        and_(
+                                            Image.object_id == car.id,
+                                            Image.type.in_(
+                                                [ImageType.car_photo, ImageType.car_doc]
+                                            ),
+                                        )
                                     )
-                                )
-                            ).all()
-                            for img in car_imgs:
-                                image_paths.append(img.path)
-                                db.delete(img)
-                            db.delete(db_car)
+                                ).all()
+                                for img in car_imgs:
+                                    image_paths.append(img.path)
+                                    db.delete(img)
+                                db.delete(db_car)
+                            else:
+                                # Переводим в архив, сохраняя финансовую историю
+                                db_car.status = CarStatus.ARCHIVED
+                            db.commit()
+                            logger.info(
+                                f"Car ID={car.id} {'permanently deleted' if is_permanent_delete else 'archived'}."
+                            )
                         else:
-                            # Переводим в архив, сохраняя финансовую историю
-                            db_car.status = CarStatus.ARCHIVED
-                        db.commit()
+                            logger.warning(
+                                f"Car ID={car.id} not found during {'deletion' if is_permanent_delete else 'archiving'}."
+                            )
 
-                for path in image_paths:
-                    if path:
-                        Path(path).unlink(missing_ok=True)
+                    for path in image_paths:
+                        if path:
+                            Path(path).unlink(missing_ok=True)
 
-                self.page.update()
-                await self.page.push_route("/cars")
+                    self.page.update()
+                    await self.page.push_route("/cars")
+                except Exception:
+                    logger.exception(f"Failed to remove/archive car ID={car.id}.")
 
             # Настраиваем тексты и цвета диалога под выбранный сценарий
             if is_permanent_delete:
@@ -486,17 +508,24 @@ class CarBuilder(Builder):
                     save_notes_btn.update()
                 return
 
-            with session_factory() as db:
-                db_car = db.get(Car, car.id)
-                if db_car is None:
-                    return
-                db_car.notes = new_notes or None
-                db.commit()
+            try:
+                with session_factory() as db:
+                    db_car = db.get(Car, car.id)
+                    if db_car is None:
+                        logger.warning(
+                            f"Car ID={car.id} not found while saving notes."
+                        )
+                        return
+                    db_car.notes = new_notes or None
+                    db.commit()
 
-            saved_notes = new_notes
-            car.notes = new_notes or None
-            save_notes_btn.visible = False
-            save_notes_btn.update()
+                saved_notes = new_notes
+                car.notes = new_notes or None
+                save_notes_btn.visible = False
+                save_notes_btn.update()
+                logger.info(f"Updated notes for car ID={car.id}.")
+            except Exception:
+                logger.exception(f"Failed to save notes for car ID={car.id}.")
 
         def on_notes_change(e: ft.ControlEvent) -> None:
             has_changes = (notes_field.value or "").strip() != saved_notes
@@ -747,6 +776,9 @@ class CarBuilder(Builder):
             status = status_dropdown.value
 
             if not name or not year_str:
+                logger.warning(
+                    f"Car ID={car.id} edit validation failed: empty name or year."
+                )
                 if not name:
                     name_field.border = self.red_border
                 else:
@@ -762,32 +794,37 @@ class CarBuilder(Builder):
 
             error_text.visible = False
 
-            with session_factory() as db:
-                car_to_update = db.get(Car, car.id)
-                if car_to_update is None:
-                    snack = ft.SnackBar(
-                        ft.Text(localization.car_not_found),
-                        bgcolor=ft.Colors.RED_500,
-                        open=True,
+            try:
+                with session_factory() as db:
+                    car_to_update = db.get(Car, car.id)
+                    if car_to_update is None:
+                        logger.warning(f"Car ID={car.id} not found during specs edit.")
+                        snack = ft.SnackBar(
+                            ft.Text(localization.car_not_found),
+                            bgcolor=ft.Colors.RED_500,
+                            open=True,
+                        )
+                        self.page.overlay.append(snack)
+                        self.page.update()
+                        return
+
+                    car_to_update.name = name
+                    car_to_update.year = int(year_str)
+                    car_to_update.plate_number = plate
+                    car_to_update.region_code = region
+                    car_to_update.status = status
+                    db.commit()
+                    stmt = (
+                        select(Car)
+                        .where(Car.id == car.id)
+                        .options(selectinload(Car.rentals))
                     )
-                    self.page.overlay.append(snack)
-                    self.page.update()
-                    return
+                    updated_car = db.scalar(stmt)
 
-                car_to_update.name = name
-                car_to_update.year = int(year_str)
-                car_to_update.plate_number = plate
-                car_to_update.region_code = region
-                car_to_update.status = status
-                db.commit()
-                stmt = (
-                    select(Car)
-                    .where(Car.id == car.id)
-                    .options(selectinload(Car.rentals))
-                )
-                updated_car = db.scalar(stmt)
-
-            on_saved(updated_car)
+                logger.info(f"Updated specs for car ID={car.id}.")
+                on_saved(updated_car)
+            except Exception:
+                logger.exception(f"Failed to update specs for car ID={car.id}.")
 
         save_button = ft.Button(
             localization.save,

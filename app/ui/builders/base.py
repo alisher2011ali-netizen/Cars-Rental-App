@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,8 @@ from core.models import (
 from services.connector import Connector
 from services.localization import localization
 from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
 
 
 class Builder:
@@ -355,13 +358,25 @@ class Builder:
 
     def _delete_stored_image(self, image: Image) -> None:
         """Delete an Image record from the database and remove its file from disk."""
-        with session_factory() as db:
-            db_img = db.get(Image, image.id)
-            if db_img is not None:
-                db.delete(db_img)
-                db.commit()
-        if image.path:
-            Path(image.path).unlink(missing_ok=True)
+        try:
+            with session_factory() as db:
+                db_img = db.get(Image, image.id)
+                if db_img is not None:
+                    db.delete(db_img)
+                    db.commit()
+                else:
+                    logger.warning(
+                        f"Image record ID={image.id} not found in DB during deletion."
+                    )
+            if image.path:
+                Path(image.path).unlink(missing_ok=True)
+            logger.info(
+                f"Deleted stored image ID={image.id} (type={image.type}, path={image.path})."
+            )
+        except Exception:
+            logger.exception(
+                f"Failed to delete stored image ID={image.id} (path={image.path})."
+            )
 
     def build_image_gallery(
         self,
@@ -511,6 +526,9 @@ class Builder:
         def open_gallery(index: int) -> None:
             """Display the modal gallery at the specified image index."""
             if not images or not (0 <= index < len(images)):
+                logger.warning(
+                    f"Attempted to open gallery with invalid index={index} (len={len(images)})."
+                )
                 return
             current_index[0] = index
             update_gallery(refresh=False)
@@ -561,6 +579,9 @@ class Builder:
 
         def delete_doc(index: int) -> None:
             if not (0 <= index < len(docs)):
+                logger.warning(
+                    f"Attempted to delete document with invalid index={index} (len={len(docs)})."
+                )
                 return
             self._delete_stored_image(docs[index])
             docs.pop(index)
@@ -575,29 +596,37 @@ class Builder:
         )
 
         async def on_add_doc_click(e: ft.ControlEvent) -> None:
-            files = await file_picker.pick_files(
-                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
-            )
-            if not files:
-                return
-
-            for file in files:
-                await self.connector.save_image(
-                    image_path=file.path,
-                    object_id=object_id,
-                    img_type=img_type.value,
+            try:
+                files = await file_picker.pick_files(
+                    allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
                 )
+                if not files:
+                    return
 
-            with session_factory() as db:
-                refreshed = db.scalars(
-                    select(Image).where(
-                        Image.object_id == object_id,
-                        Image.type == img_type,
+                for file in files:
+                    await self.connector.save_image(
+                        image_path=file.path,
+                        object_id=object_id,
+                        img_type=img_type.value,
                     )
-                ).all()
-            docs[:] = refreshed
-            render_docs()
-            docs_row.update()
+
+                with session_factory() as db:
+                    refreshed = db.scalars(
+                        select(Image).where(
+                            Image.object_id == object_id,
+                            Image.type == img_type,
+                        )
+                    ).all()
+                docs[:] = refreshed
+                render_docs()
+                docs_row.update()
+                logger.info(
+                    f"Added {len(files)} document(s) for {img_type.value} object_id={object_id}."
+                )
+            except Exception:
+                logger.exception(
+                    f"Failed to add document(s) for {img_type.value} object_id={object_id}."
+                )
 
         render_docs()
 

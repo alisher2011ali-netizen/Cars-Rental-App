@@ -51,29 +51,31 @@ class Connector:
     ) -> str:
         """Настоящий неблокирующий асинхронный метод для Flet."""
         try:
+            if img_type not in IMAGE_SUBDIRS:
+                logger.warning(f"Unknown image type '{img_type}', saving under 'other'.")
             subdir = IMAGE_SUBDIRS.get(img_type, "other")
 
             unique = uuid.uuid4().hex[:8]
             file_name = f"{object_id}_{unique}.jpg"
             dst_path = str(Path(config.app_data_path) / "images" / subdir / file_name)
 
+            await asyncio.to_thread(self._process_and_save, image_path, dst_path)
+            with session_factory() as db:
+                new_image = Image(
+                    type=img_type,
+                    object_id=object_id,
+                    path=dst_path,
+                )
+                db.add(new_image)
+                db.commit()
+                db.refresh(new_image)
         except Exception:
             logger.exception(
-                f"An error occurred while saving the image for {img_type} {object_id}."
+                f"An error occurred while saving the image for {img_type} {object_id} from '{image_path}'."
             )
             return ""
 
-        await asyncio.to_thread(self._process_and_save, image_path, dst_path)
-        with session_factory() as db:
-            new_image = Image(
-                type=img_type,
-                object_id=object_id,
-                path=dst_path,
-            )
-            db.add(new_image)
-            db.commit()
-            db.refresh(new_image)
-        logger.info(f"New IMAGE created. ID: {new_image.id}")
+        logger.info(f"New IMAGE created. ID: {new_image.id} type={img_type}")
         return dst_path
 
     def save_statement(self, file_path: str) -> bool:
@@ -93,6 +95,9 @@ class Connector:
                     new_payment = Payment(is_parsed=True, **payment)
                     db.add(new_payment)
                 db.commit()
+            logger.info(
+                f"Statement '{file_path}' parsed successfully: {len(data)} payments imported."
+            )
             return True
 
         except Exception:

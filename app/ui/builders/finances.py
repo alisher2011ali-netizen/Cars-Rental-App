@@ -34,17 +34,23 @@ class FinanceBuilder(Builder):
         file_picker = ft.FilePicker()
 
         async def pick_pdf_click(e: ft.ControlEvent) -> None:
-            files = await file_picker.pick_files(
-                allow_multiple=False,
-                file_type=ft.FilePickerFileType.CUSTOM,
-                allowed_extensions=["pdf"],
-            )
-            if not files:
-                return
-            file = files[0]
-            # Refresh current view only on successful parse to reflect newly created transactions
-            if self.connector.save_statement(file.path):
-                await self.page.push_route("/finances")
+            try:
+                files = await file_picker.pick_files(
+                    allow_multiple=False,
+                    file_type=ft.FilePickerFileType.CUSTOM,
+                    allowed_extensions=["pdf"],
+                )
+                if not files:
+                    return
+                file = files[0]
+                # Refresh current view only on successful parse to reflect newly created transactions
+                if self.connector.save_statement(file.path):
+                    logger.info(f"Statement imported successfully from '{file.path}'.")
+                    await self.page.push_route("/finances")
+                else:
+                    logger.warning(f"Failed to import statement from '{file.path}'.")
+            except Exception:
+                logger.exception("An error occurred while picking or importing PDF statement.")
 
         upload_button = ft.Button(
             localization.upload_statement,
@@ -94,6 +100,7 @@ class FinanceBuilder(Builder):
         async def save_payment(e: ft.ControlEvent) -> None:
             # Reject non-digit inputs before database persistence to prevent cast exceptions
             if not amount_input.value.isdigit():
+                logger.warning(f"Payment creation rejected: invalid amount '{amount_input.value}'.")
                 amount_input.value = ""
                 error_text.value = f"{localization.amount_only_can_be_digit}!"
                 error_container.visible = True
@@ -105,17 +112,21 @@ class FinanceBuilder(Builder):
                 if type_dropdown.value == "income"
                 else PaymentType.expense
             )
-            with session_factory() as db:
-                new_payment = Payment(
-                    amount=amount_input.value,
-                    notes=notes_input.value,
-                    type=payment_type,
-                )
-                db.add(new_payment)
-                db.commit()
-                db.refresh(new_payment)
+            try:
+                with session_factory() as db:
+                    new_payment = Payment(
+                        amount=amount_input.value,
+                        notes=notes_input.value,
+                        type=payment_type,
+                    )
+                    db.add(new_payment)
+                    db.commit()
+                    db.refresh(new_payment)
 
-            logger.info(f"New PAYMENT created. ID: {new_payment.id}")
+                logger.info(f"New PAYMENT created. ID: {new_payment.id} type={payment_type.value}")
+            except Exception:
+                logger.exception("Failed to create new payment.")
+                return
 
             self.page.overlay.append(self.get_complete_snack_bar())
             await self.page.push_route("/finances")
