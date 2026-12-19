@@ -638,7 +638,7 @@ class RentalBuilder(Builder):
                 price_field.label = localization.cost_per_month
             else:
                 price_field.label = localization.cost_per_period
-            period_column.visible = tariff == "custom"
+            period_column.visible = tariff == "manually"
 
             price_field.update()
             period_column.update()
@@ -649,7 +649,7 @@ class RentalBuilder(Builder):
                 [
                     ft.Radio(value="weekly", label=localization.weekly),
                     ft.Radio(value="monthly", label=localization.monthly),
-                    ft.Radio(value="custom", label=localization.another_term),
+                    ft.Radio(value="manually", label=localization.manually),
                 ],
                 alignment=ft.MainAxisAlignment.CENTER,
             ),

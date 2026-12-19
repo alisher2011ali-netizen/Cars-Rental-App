@@ -27,7 +27,6 @@ class FinanceBuilder(Builder):
                 localization.finances,
                 size=30,
                 weight=ft.FontWeight.BOLD,
-                color=ft.Colors.ON_SURFACE_VARIANT,
             ),
         )
         fab = self.build_fab("/add_payment", localization.add_operation)

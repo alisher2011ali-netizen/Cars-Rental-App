@@ -61,8 +61,8 @@ class Builder:
     async def go_back(self, e=None) -> None:
         """Возвращает на предыдущий экран из истории или на главную, если история пуста."""
         if len(self.page.views) > 1:
-            self.page.views.pop()
-            self.page.update()
+            target_route = self.page.views[-2].route
+            await self.page.push_route(target_route)
         else:
             await self.page.push_route("/rentals")
 

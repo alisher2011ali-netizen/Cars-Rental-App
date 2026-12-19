@@ -45,7 +45,7 @@ class ImageType(str, enum.Enum):
 class CarStatus(str, enum.Enum):
     available = "available"
     rented = "rented"
-    maintance = "maintance"
+    maintenance = "maintenance"
     other = "other"
     archived = "archived"
 
@@ -151,7 +151,6 @@ class Car(Base):
         """
         now = datetime.now()
 
-        # 1. Проверяем, есть ли активная аренда прямо сейчас
         is_currently_rented = any(
             rental.start_date <= now
             and (rental.end_date is None or rental.end_date >= now)
@@ -160,8 +159,6 @@ class Car(Base):
         if is_currently_rented:
             return CarStatus.rented
 
-        # 2. Если аренды нет — возвращаем установленный вручную статус
-        # (maintenance, other или available)
         return self.status
 
 

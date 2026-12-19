@@ -100,12 +100,17 @@
   "word_language": "Язык",
   "word_currency": "Валюта",
   "rented": "В Аренде",
-  "maintance": "В Ремонте",
+  "maintenance": "В Ремонте",
   "rental": "Аренда",
   "balance": "Оплачено",
   "total_cost": "Общая сумма",
   "theme": "Тема",
   "default": "По умолчанию",
   "light": "Светлая",
-  "dark": "Темная"
+  "dark": "Темная",
+  "other": "Другое",
+  "archived": "В архиве",
+  "cancel": "Отмена",
+  "edit": "Редактировать",
+  "manually": "Вручную"
 }

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from datetime import datetime
 
 import flet as ft
@@ -205,7 +206,7 @@ class CarBuilder(Builder):
                 .where(Car.id == car_id)
                 .options(selectinload(Car.images), selectinload(Car.rentals))
             )
-            car = db.scalars(stmt).unique().first()
+            car = db.scalars(stmt).first()
 
         if not car:
             return ft.View(
@@ -354,12 +355,30 @@ class CarBuilder(Builder):
                 ft.Text(localization.no_photo, color=ft.Colors.ON_SURFACE_VARIANT)
             )
 
-        add_photo_btn = ft.Button(
-            localization.add_photo,
-            icon=ft.Icons.ADD,
-        )
+        file_picker = ft.FilePicker()
 
-        car_info = self.build_car_specs_card(car)
+        async def on_add_photo_click(e: ft.ControlEvent) -> None:
+            files = await file_picker.pick_files(
+                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
+            )
+            if not files:
+                return
+
+            for file in files:
+                await self.connector.save_image(
+                    image_path=file.path, object_id=car.id, img_type="car_photo"
+                )
+
+            new_view = self.build_car_details_view(car.id)
+            if self.page.views:
+                self.page.views[-1] = new_view
+            else:
+                self.page.views.append(new_view)
+            self.page.update()
+
+        add_photo_btn = ft.Button(
+            localization.add_photo, icon=ft.Icons.ADD, on_click=on_add_photo_click
+        )
 
         active_rental_btn = ft.Container()
         if car.rentals:
@@ -476,9 +495,50 @@ class CarBuilder(Builder):
             icon_color=ft.Colors.ORANGE_600,
             tooltip="Перенести в архив",
             on_click=open_car_remove_dialog,
+            alignment=ft.Alignment.CENTER_RIGHT,
         )
 
-        # TODO: больше функций редактирования
+        car_info = self.build_car_specs_card(car)
+        specs_container = ft.Container(content=car_info)
+        is_editing = False
+
+        def switch_to_view_mode(updated_car: Car | None = None) -> None:
+            """
+            Возвращает блок характеристик автомобиля в режим просмотра.
+
+            Если передан обновлённый объект автомобиля, пересобирает карточку характеристик.
+            """
+            nonlocal is_editing, car_info
+            is_editing = False
+            if updated_car is not None:
+                # Пересобираем car_info с актуальными данными после сохранения
+                car_info = self.build_car_specs_card(updated_car)
+            specs_container.content = car_info
+            edit_button.icon = ft.Icons.EDIT
+            edit_button.tooltip = localization.edit
+            self.page.update()
+
+        def toggle_edit_mode(e: ft.ControlEvent) -> None:
+            """Переключает блок характеристик между режимом просмотра и редактирования."""
+            nonlocal is_editing
+            if not is_editing:
+                is_editing = True
+                # Передаём коллбэк, чтобы кнопка «Сохранить» внутри build_car_specs_edit
+                # могла вернуть экран в режим просмотра и обновить карточку
+                specs_container.content = self.build_car_specs_edit(
+                    car,
+                    on_saved=switch_to_view_mode,
+                    on_cancel=lambda: switch_to_view_mode(None),
+                )
+                edit_button.icon = ft.Icons.CLOSE
+                edit_button.tooltip = localization.cancel
+                self.page.update()
+            else:
+                switch_to_view_mode(None)
+
+        edit_button = ft.Button(
+            ft.Text(localization.edit), icon=ft.Icons.EDIT, on_click=toggle_edit_mode
+        )
 
         return ft.View(
             route=f"/cars/{car_id}",
@@ -486,7 +546,7 @@ class CarBuilder(Builder):
                 ft.AppBar(
                     title=ft.Text(f"{localization.car_details} #{car_id}"),
                     leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
-                    actions=[remove_car_button],
+                    actions=[edit_button],
                 ),
                 ft.Container(
                     content=ft.Column(
@@ -494,9 +554,11 @@ class CarBuilder(Builder):
                             images_row,
                             add_photo_btn,
                             ft.Divider(height=30),
-                            car_info,
-                            ft.Container(height=10),
-                            active_rental_btn,
+                            specs_container,
+                            ft.Row(
+                                [active_rental_btn, remove_car_button],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            ),
                         ],
                         scroll=ft.ScrollMode.AUTO,
                     ),
@@ -601,4 +663,147 @@ class CarBuilder(Builder):
                     ),
                 ],
             ),
+        )
+
+    def build_car_specs_edit(
+        self,
+        car: Car,
+        on_saved: Callable[[Car], None],
+        on_cancel: Callable[[], None],
+    ) -> ft.Control:
+        """
+        Формирует карточку редактирования основных характеристик автомобиля.
+
+        Args:
+            car: Объект автомобиля с текущими значениями полей.
+            on_saved: Коллбэк, вызываемый после успешного сохранения в БД
+                с обновлённым объектом автомобиля.
+            on_cancel: Коллбэк, вызываемый при отмене редактирования.
+
+        Returns:
+            Карточка (ft.Card) с полями ввода и кнопками сохранения/отмены.
+        """
+        # Поля ввода, заполненные текущими значениями автомобиля
+        name_field = ft.TextField(
+            label=localization.name,
+            value=car.name,
+            expand=2,
+        )
+        year_field = ft.TextField(
+            label=localization.year_of_production,
+            value=car.year,
+            expand=1,
+        )
+        plate_field = ft.TextField(
+            label=localization.plate_number,
+            value=car.plate_number or "",
+            expand=2,
+        )
+        region_field = ft.TextField(
+            label=localization.region,
+            value=car.region_code or "",
+            expand=1,
+        )
+
+        status_dropdown = ft.Dropdown(
+            label=localization.status,
+            value=car.actual_status,
+            options=[
+                ft.DropdownOption(
+                    key="available",
+                    text=localization.available,
+                ),
+                ft.DropdownOption(
+                    key="maintenance",
+                    text=localization.maintenance,
+                ),
+                ft.DropdownOption(
+                    key="other",
+                    text=localization.other,
+                ),
+            ],
+        )
+
+        # Текстовый индикатор ошибки валидации
+        error_text = ft.Text(color=ft.Colors.RED_500, visible=False)
+
+        def handle_save(e: ft.ControlEvent) -> None:
+            """Валидирует поля, сохраняет изменения в БД и вызывает on_saved."""
+            name = (name_field.value).strip()
+            year_str = (year_field.value).strip()
+            plate = (plate_field.value).strip()
+            region = (region_field.value).strip()
+            status = status_dropdown.value
+
+            if not name or not year_str:
+                if not name:
+                    name_field.border = self.red_border
+                else:
+                    name_field.border = self.black_border
+
+                if not year_str:
+                    year_field.border = self.red_border
+                else:
+                    year_field.border = self.black_border
+                return
+
+            # Минимальная проверка обязательного названия автомобиля
+
+            error_text.visible = False
+
+            with session_factory() as db:
+                car_to_update = db.get(Car, car.id)
+                if car_to_update is None:
+                    snack = ft.SnackBar(
+                        ft.Text(localization.car_not_found),
+                        bgcolor=ft.Colors.RED_500,
+                        open=True,
+                    )
+                    self.page.overlay.append(snack)
+                    self.page.update()
+                    return
+
+                car_to_update.name = name
+                car_to_update.year = int(year_str)
+                car_to_update.plate_number = plate
+                car_to_update.region_code = region
+                car_to_update.status = status
+                db.commit()
+                stmt = (
+                    select(Car)
+                    .where(Car.id == car.id)
+                    .options(selectinload(Car.rentals))
+                )
+                updated_car = db.scalar(stmt)
+
+            on_saved(updated_car)
+
+        save_button = ft.Button(
+            localization.save,
+            icon=ft.Icons.SAVE,
+            on_click=handle_save,
+        )
+        cancel_button = ft.TextButton(
+            localization.cancel,
+            on_click=lambda _: on_cancel(),
+        )
+
+        return ft.Card(
+            content=ft.Container(
+                padding=15,
+                content=ft.Column(
+                    [
+                        ft.Row([name_field, year_field], spacing=10),
+                        ft.Row([plate_field, region_field], spacing=10),
+                        status_dropdown,
+                        error_text,
+                        ft.Row(
+                            [cancel_button, save_button],
+                            alignment=ft.MainAxisAlignment.END,
+                            spacing=10,
+                        ),
+                    ],
+                    spacing=12,
+                ),
+            )
         )
