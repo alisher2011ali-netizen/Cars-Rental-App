@@ -1,8 +1,10 @@
 import asyncio
 import logging
+import platform
 import uuid
 from pathlib import Path
 
+import httpx
 from core.config import config
 from core.models import (
     Image,
@@ -105,3 +107,52 @@ class Connector:
                 f"An error when trying to parse statement. File: {file_path}"
             )
             return False
+
+    async def send_report(
+        self,
+        comment: str = "",
+        url: str | None = None,
+    ) -> tuple[bool, str]:
+        """Upload the application log file and optional user comment to the report server."""
+        target_url = (url or config.report_url).strip()
+        if not target_url:
+            logger.warning("Cannot send report: report_url is not configured.")
+            return False, "Адрес сервера для отправки отчёта не настроен."
+
+        log_path = Path(config.app_data_path) / "logs" / "app.log"
+        if log_path.exists():
+            log_bytes = await asyncio.to_thread(log_path.read_bytes)
+        else:
+            logger.warning(f"Log file not found at '{log_path}', sending empty report.")
+            log_bytes = b"(app.log not found)\n"
+
+        form_data = {
+            "comment": comment.strip(),
+            "platform": platform.system(),
+            "app_version": "0.1v Alfa",
+        }
+        files = {
+            "file": ("app.log", log_bytes, "text/plain"),
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.post(
+                    target_url,
+                    data=form_data,
+                    files=files,
+                )
+
+            if 200 <= response.status_code < 300:
+                logger.info(
+                    f"Diagnostic report sent successfully to '{target_url}' (bytes={len(log_bytes)})."
+                )
+                return True, ""
+
+            logger.warning(
+                f"Report upload failed with status {response.status_code}: {response.text[:200]}"
+            )
+            return False, f"Ошибка сервера: {response.status_code}"
+        except Exception:
+            logger.exception(f"Failed to send diagnostic report to '{target_url}'.")
+            return False, "Не удалось подключиться к серверу."
