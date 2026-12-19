@@ -1,10 +1,20 @@
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 import flet as ft
-from core.models import Tenant, session_factory
+from core.models import (
+    Image,
+    ImageType,
+    Rental,
+    RentalStatus,
+    Tenant,
+    session_factory,
+)
 from services.localization import localization
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import selectinload
 from ui.builders.base import Builder
 
@@ -17,7 +27,11 @@ class TenantBuilder(Builder):
     def build_tenants_view(self) -> ft.View:
         """Build the tenants list view."""
         with session_factory() as db:
-            stmt = select(Tenant).options(selectinload(Tenant.avatar))
+            stmt = (
+                select(Tenant)
+                .where(Tenant.is_archived.is_(False))
+                .options(selectinload(Tenant.avatar))
+            )
             tenants_list = db.scalars(stmt).all()
 
         fab = self.build_fab("/add_tenant", localization.add_tenant)
@@ -140,127 +154,15 @@ class TenantBuilder(Builder):
             self.get_complete_snack_bar()
             await self.page.push_route("/tenants")
 
-        current_index = [0]
-
-        gallery_img = ft.Image(
-            src=doc_paths or None,
-            fit=ft.BoxFit.CONTAIN,
-            expand=True,
-        )
-        gallery_counter = ft.Text(
-            size=16, color=ft.Colors.PRIMARY, weight=ft.FontWeight.BOLD
-        )
-
-        def update_gallery() -> None:
-            if doc_paths:
-                gallery_img.src = doc_paths[current_index[0]]
-                gallery_counter.value = f"{current_index[0] + 1} / {len(doc_paths)}"
-                gallery_img.update()
-                gallery_counter.update()
-
-        def close_gallery(e: ft.ControlEvent) -> None:
-            gallery_overlay.visible = False
-            self.page.update()
-
-        def next_img(e: ft.ControlEvent) -> None:
-            if current_index[0] < len(doc_paths) - 1:
-                current_index[0] += 1
-                update_gallery()
-
-        def prev_img(e: ft.ControlEvent) -> None:
-            if current_index[0] > 0:
-                current_index[0] -= 1
-                update_gallery()
-
-        def delete_img(e: ft.ControlEvent) -> None:
-            close_gallery(e)
-            # TODO: delete image
-
-        gallery_overlay = ft.Container(
-            content=ft.Stack(
-                [
-                    ft.Container(
-                        content=gallery_img,
-                        alignment=ft.Alignment.CENTER,
-                        on_click=close_gallery,
-                        expand=True,
-                    ),
-                    ft.Container(
-                        content=ft.IconButton(
-                            ft.Icons.DELETE,
-                            icon_color=ft.Colors.WHITE,
-                            on_click=delete_img,
-                        ),
-                        bgcolor=ft.Colors.with_opacity(0.8, ft.Colors.RED),
-                        border_radius=8,
-                        top=20,
-                        right=20,
-                    ),
-                    ft.Container(
-                        content=ft.IconButton(
-                            ft.Icons.CLOSE,
-                            icon_color=ft.Colors.BLACK_45,
-                            on_click=close_gallery,
-                        ),
-                        bgcolor=ft.Colors.SECONDARY_FIXED,
-                        border_radius=8,
-                        top=20,
-                        left=20,
-                    ),
-                    ft.Row(
-                        [
-                            ft.IconButton(
-                                ft.Icons.ARROW_BACK,
-                                icon_color=ft.Colors.BLACK_45,
-                                bgcolor=ft.Colors.SECONDARY_FIXED,
-                                on_click=prev_img,
-                            ),
-                            gallery_counter,  # Убедитесь, что у текста здесь тоже color=ft.Colors.ON_SURFACE
-                            ft.IconButton(
-                                ft.Icons.ARROW_FORWARD,
-                                icon_color=ft.Colors.BLACK_45,
-                                bgcolor=ft.Colors.SECONDARY_FIXED,
-                                on_click=next_img,
-                            ),
-                        ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        bottom=40,
-                        left=20,
-                        right=20,
-                    ),
-                ],
-                expand=True,
-            ),
-            bgcolor=ft.Colors.with_opacity(
-                0.92, ft.Colors.SURFACE
-            ),  # Темный фон галереи
-            visible=False,
-            expand=True,
-            left=0,
-            top=0,
-            right=0,
-            bottom=0,
-        )
-
-        # Attach overlay only once to prevent duplicate controls accumulation in the root page tree
-        if gallery_overlay not in self.page.overlay:
-            self.page.overlay.append(gallery_overlay)
-
-        def open_gallery(e: ft.ControlEvent, index: int) -> None:
-            """Display the modal gallery."""
-            if not doc_paths:
-                return
-            current_index[0] = index
-            update_gallery()
-            gallery_overlay.visible = True
-            self.page.update()
+        open_gallery = self.build_image_gallery(doc_paths)
 
         async def pick_docs_click(e: ft.ControlEvent) -> None:
             files = await docs_picker.pick_files(
                 allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
             )
             if files:
-                for i, file in enumerate(files):
+                for file in files:
+                    idx = len(doc_paths)
                     doc_paths.append(file.path)
                     docs_row.controls.append(
                         ft.GestureDetector(
@@ -272,7 +174,7 @@ class TenantBuilder(Builder):
                                 border_radius=8,
                                 tooltip="Убрать документ",
                             ),
-                            on_tap=lambda e, idx=i: open_gallery(e, idx),
+                            on_tap=lambda _, idx=idx: open_gallery(idx),
                         ),
                     )
                     docs_row.update()
@@ -297,7 +199,7 @@ class TenantBuilder(Builder):
         )
         debt_sum_input = ft.TextField(label=localization.debt_in_total, width=300)
 
-        docs_row = ft.Row(scroll=ft.ScrollMode.HIDDEN, spacing=5)
+        docs_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=5)
         add_docs_button = ft.Button("Загрузить документы", on_click=pick_docs_click)
 
         input = ft.Container(
@@ -310,7 +212,7 @@ class TenantBuilder(Builder):
                     name_input,
                     phone_input,
                     debt_sum_input,
-                    docs_row,
+                    self.wrap_horizontal_scroll(docs_row),
                     add_docs_button,
                     ft.Button(
                         localization.save,
@@ -371,8 +273,232 @@ class TenantBuilder(Builder):
                 ],
             )
 
-        # --- 1. Аватар (если нет — блок пустой) ---
+        # --- 1. Карточка водителя и режим редактирования ---
+        tenant_info = self.build_tenant_info_card(tenant)
+        info_container = ft.Container(content=tenant_info)
+        is_editing = False
 
+        # --- 2. Документы и полноэкранная галерея ---
+        documents_block = ft.Container(
+            content=self.build_documents_block(
+                tenant.id, ImageType.tenant_doc, tenant.docs
+            ),
+            margin=ft.Margin.symmetric(horizontal=5),
+        )
+
+        # --- 4. Ссылка на активную аренду ---
+        active_rental = None
+        if hasattr(tenant, "rentals") and tenant.rentals:
+            active_rental = next(
+                (r for r in tenant.rentals if r.status.value == "active"),
+                None,
+            )
+
+        active_rental_btn = ft.Container()
+        if active_rental:
+            active_rental_btn = ft.Button(
+                f"{localization.current_rental} #{active_rental.id}",
+                icon=ft.Icons.KEY,
+                on_click=lambda _, r_id=active_rental.id: self.page.navigate(
+                    f"/rentals/{r_id}"
+                ),
+                icon_color=ft.Colors.PRIMARY,
+            )
+
+        # --- 5. Диалог и кнопка удаления / архивации водителя ---
+        def open_tenant_remove_dialog(e: ft.ControlEvent) -> None:
+            """Проверяет историю аренд водителя и открывает удаление либо архивацию."""
+            with session_factory() as db:
+                rentals_count = (
+                    db.scalar(
+                        select(func.count(Rental.id)).where(
+                            Rental.tenant_id == tenant.id
+                        )
+                    )
+                    or 0
+                )
+
+                has_active_rentals = False
+                if rentals_count > 0:
+                    active_id = db.scalar(
+                        select(Rental.id)
+                        .where(
+                            and_(
+                                Rental.tenant_id == tenant.id,
+                                Rental.status == RentalStatus.active,
+                            )
+                        )
+                        .limit(1)
+                    )
+                    has_active_rentals = active_id is not None
+
+            if has_active_rentals:
+                snack = ft.SnackBar(
+                    content=ft.Text(
+                        "⚠ Нельзя удалить или архивировать водителя с активной арендой."
+                    ),
+                    bgcolor=ft.Colors.ERROR,
+                    open=True,
+                )
+                self.page.overlay.append(snack)
+                self.page.update()
+                return
+
+            is_permanent_delete = rentals_count == 0
+
+            def close_dialog(ev: ft.ControlEvent) -> None:
+                dialog.open = False
+                self.page.update()
+
+            async def confirm_action(ev: ft.ControlEvent) -> None:
+                dialog.open = False
+                image_paths: list[str] = []
+                with session_factory() as db:
+                    db_tenant = db.get(Tenant, tenant.id)
+                    if db_tenant:
+                        if is_permanent_delete:
+                            tenant_imgs = db.scalars(
+                                select(Image).where(
+                                    and_(
+                                        Image.object_id == tenant.id,
+                                        Image.type.in_(
+                                            [
+                                                ImageType.tenant_avatar,
+                                                ImageType.tenant_doc,
+                                            ]
+                                        ),
+                                    )
+                                )
+                            ).all()
+                            for img in tenant_imgs:
+                                image_paths.append(img.path)
+                                db.delete(img)
+                            db.delete(db_tenant)
+                        else:
+                            db_tenant.is_archived = True
+                        db.commit()
+
+                for path in image_paths:
+                    if path:
+                        Path(path).unlink(missing_ok=True)
+
+                self.page.update()
+                await self.page.push_route("/tenants")
+
+            if is_permanent_delete:
+                dialog_title = "Удалить водителя?"
+                dialog_text = (
+                    f"У {tenant.name} нет истории аренд. Запись и связанные "
+                    "изображения будут удалены безвозвратно."
+                )
+                confirm_label = "Удалить навсегда"
+                confirm_color = ft.Colors.ERROR
+            else:
+                dialog_title = "Перенести в архив?"
+                dialog_text = (
+                    f"У {tenant.name} есть история аренд ({rentals_count} шт.), поэтому "
+                    "полное удаление недоступно. Водитель скроется из списков, но "
+                    "сохранится в истории и финансовой статистике."
+                )
+                confirm_label = "В архив"
+                confirm_color = ft.Colors.ORANGE_600
+
+            dialog = ft.AlertDialog(
+                title=ft.Text(dialog_title),
+                content=ft.Text(dialog_text),
+                actions=[
+                    ft.TextButton(localization.back, on_click=close_dialog),
+                    ft.TextButton(
+                        confirm_label,
+                        on_click=confirm_action,
+                        style=ft.ButtonStyle(color=confirm_color),
+                    ),
+                ],
+            )
+
+            if dialog not in self.page.overlay:
+                self.page.overlay.append(dialog)
+            dialog.open = True
+            self.page.update()
+
+        has_rentals = bool(tenant.rentals)
+        remove_tenant_button = ft.IconButton(
+            icon=ft.Icons.ARCHIVE_OUTLINED if has_rentals else ft.Icons.DELETE_OUTLINE,
+            icon_color=ft.Colors.ORANGE_600 if has_rentals else ft.Colors.ERROR,
+            tooltip="Перенести в архив" if has_rentals else "Удалить водителя",
+            on_click=open_tenant_remove_dialog,
+            alignment=ft.Alignment.CENTER_RIGHT,
+        )
+
+        # --- 6. Переключение режима редактирования ---
+        def switch_to_view_mode(updated_tenant: Tenant | None = None) -> None:
+            """Возвращает карточку водителя в режим просмотра."""
+            nonlocal is_editing, tenant_info, tenant
+            is_editing = False
+            if updated_tenant is not None:
+                tenant = updated_tenant
+                tenant_info = self.build_tenant_info_card(updated_tenant)
+            info_container.content = tenant_info
+            edit_button.icon = ft.Icons.EDIT
+            edit_button.tooltip = localization.edit
+            self.page.update()
+
+        def toggle_edit_mode(e: ft.ControlEvent) -> None:
+            """Переключает карточку водителя между просмотром и редактированием."""
+            nonlocal is_editing
+            if not is_editing:
+                is_editing = True
+                info_container.content = self.build_tenant_edit_card(
+                    tenant,
+                    on_saved=switch_to_view_mode,
+                    on_cancel=lambda: switch_to_view_mode(None),
+                )
+                edit_button.icon = ft.Icons.CLOSE
+                edit_button.tooltip = localization.cancel
+                self.page.update()
+            else:
+                switch_to_view_mode(None)
+
+        edit_button = ft.Button(
+            ft.Text(localization.edit), icon=ft.Icons.EDIT, on_click=toggle_edit_mode
+        )
+
+        return ft.View(
+            route=f"/tenants/{tenant_id}",
+            controls=[
+                ft.AppBar(
+                    leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
+                    title=ft.Text(
+                        localization.tenant_details,
+                        size=20,
+                        weight=ft.FontWeight.BOLD,
+                    ),
+                    actions=[edit_button],
+                ),
+                ft.Container(
+                    content=ft.Column(
+                        [
+                            info_container,
+                            documents_block,
+                            ft.Container(
+                                content=ft.Row(
+                                    [active_rental_btn, remove_tenant_button],
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                ),
+                                margin=ft.Margin.symmetric(horizontal=5),
+                            ),
+                        ],
+                        spacing=12,
+                        scroll=ft.ScrollMode.AUTO,
+                    ),
+                    padding=ft.Padding.symmetric(vertical=10),
+                    expand=True,
+                ),
+            ],
+        )
+
+    def build_tenant_info_card(self, tenant: Tenant) -> ft.Container:
+        """Строит визуальную карточку информации о водителе."""
         if tenant.avatar:
             avatar_control = ft.Container(
                 ft.CircleAvatar(foreground_image_src=tenant.avatar.path, radius=55),
@@ -382,121 +508,12 @@ class TenantBuilder(Builder):
         else:
             avatar_control = ft.Container()
 
-        # --- 2. Документы и полноэкранная галерея ---
-        doc_images = []
-
-        current_index = [0]
-        gallery_img = ft.Image(
-            src=doc_images[0].path if doc_images else "",
-            fit=ft.BoxFit.CONTAIN,
-            expand=True,
-        )
-        gallery_counter = ft.Text(
-            size=16, color=ft.Colors.ON_SURFACE, weight=ft.FontWeight.BOLD
-        )
-
-        def update_gallery() -> None:
-            if doc_images:
-                gallery_img.src = doc_images[current_index[0]].path
-                gallery_counter.value = f"{current_index[0] + 1} / {len(doc_images)}"
-                gallery_img.update()
-                gallery_counter.update()
-
-        def close_gallery(e) -> None:
-            gallery_overlay.visible = False
-            self.page.update()
-
-        def next_img(e) -> None:
-            if current_index[0] < len(doc_images) - 1:
-                current_index[0] += 1
-                update_gallery()
-
-        def prev_img(e) -> None:
-            if current_index[0] > 0:
-                current_index[0] -= 1
-                update_gallery()
-
-        def delete_img(e) -> None:
-            # TODO: логика удаления документа из БД и ФС
-            close_gallery(e)
-
-        gallery_overlay = ft.Container(
-            content=ft.Stack(
-                [
-                    ft.Container(
-                        content=gallery_img,
-                        alignment=ft.Alignment.CENTER,
-                        on_click=close_gallery,
-                        expand=True,
-                    ),
-                    ft.Container(
-                        content=ft.IconButton(
-                            ft.Icons.DELETE,
-                            icon_color=ft.Colors.WHITE,
-                            on_click=delete_img,
-                        ),
-                        bgcolor=ft.Colors.with_opacity(0.6, ft.Colors.RED),
-                        border_radius=8,
-                        top=20,
-                        right=20,
-                    ),
-                    ft.Container(
-                        content=ft.IconButton(
-                            ft.Icons.CLOSE,
-                            icon_color=ft.Colors.BLACK_45,
-                            on_click=close_gallery,
-                        ),
-                        top=20,
-                        left=20,
-                    ),
-                    ft.Row(
-                        [
-                            ft.IconButton(
-                                ft.Icons.ARROW_BACK_IOS,
-                                icon_color=ft.Colors.BLACK_45,
-                                on_click=prev_img,
-                            ),
-                            gallery_counter,
-                            ft.IconButton(
-                                ft.Icons.ARROW_FORWARD_IOS,
-                                icon_color=ft.Colors.BLACK_45,
-                                on_click=next_img,
-                            ),
-                        ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        bottom=40,
-                        left=20,
-                        right=20,
-                    ),
-                ],
-                expand=True,
-            ),
-            bgcolor=ft.Colors.with_opacity(0.95, ft.Colors.ON_SURFACE),
-            visible=False,
-            expand=True,
-            left=0,
-            top=0,
-            right=0,
-            bottom=0,
-        )
-
-        if gallery_overlay not in self.page.overlay:
-            self.page.overlay.append(gallery_overlay)
-
-        def open_gallery(idx: int) -> None:
-            if not doc_images:
-                return
-            current_index[0] = idx
-            update_gallery()
-            gallery_overlay.visible = True
-            self.page.update()
-
-        # --- 3. Информация о водителе ---
-        async def copy_phone(e) -> None:
+        async def copy_phone(e: ft.ControlEvent) -> None:
             clipboard = ft.Clipboard()
             await clipboard.set(tenant.phone_number)
             snack = ft.SnackBar(ft.Text(localization.copied), open=True)
             self.page.overlay.append(snack)
+            self.page.update()
 
         phone_row = ft.Container(
             content=ft.Row(
@@ -546,7 +563,6 @@ class TenantBuilder(Builder):
             border_radius=8,
         )
 
-        # Поиск активной аренды
         active_rental = None
         if hasattr(tenant, "rentals") and tenant.rentals:
             active_rental = next(
@@ -554,7 +570,6 @@ class TenantBuilder(Builder):
                 None,
             )
 
-        # Расчет / вывод следующей выплаты
         def get_next_payment_date(
             start_date: datetime, end_date: datetime, period_days: int
         ) -> datetime | None:
@@ -580,8 +595,7 @@ class TenantBuilder(Builder):
             next_date = get_next_payment_date(
                 active_rental.start_date, active_rental.end_date, active_rental.period
             )
-
-            next_date_str = next_date.strftime("%d.%m.%Y") if next_date else None
+            next_date_str = next_date.strftime("%d.%m.%Y") if next_date else "—"
             next_payment_control = ft.Container(
                 content=ft.Row(
                     [
@@ -604,7 +618,7 @@ class TenantBuilder(Builder):
                 border_radius=8,
             )
 
-        tenant_info_card = ft.Container(
+        return ft.Container(
             content=ft.Column(
                 [
                     avatar_control,
@@ -629,136 +643,170 @@ class TenantBuilder(Builder):
             margin=ft.Margin.symmetric(horizontal=5),
         )
 
-        # --- 4. Список фото документов ---
-        docs_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=10)
-        if doc_images:
-            for i, doc in enumerate(doc_images):
-                docs_row.controls.append(
-                    ft.GestureDetector(
-                        content=ft.Container(
-                            content=ft.Image(
-                                src=doc.path,
-                                width=110,
-                                height=110,
-                                fit=ft.BoxFit.COVER,
-                                border_radius=8,
-                            ),
-                            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-                            border_radius=8,
-                        ),
-                        on_tap=lambda _, idx=i: open_gallery(idx),
+    def build_tenant_edit_card(
+        self,
+        tenant: Tenant,
+        on_saved: Callable[[Tenant], None],
+        on_cancel: Callable[[], None],
+    ) -> ft.Control:
+        """Формирует карточку редактирования основных данных водителя."""
+        avatar_path: str | None = None
+        avatar_picker = ft.FilePicker()
+
+        avatar_preview = ft.CircleAvatar(
+            radius=45,
+            foreground_image_src=tenant.avatar.path if tenant.avatar else None,
+            content=None if tenant.avatar else ft.Icon(ft.Icons.ADD_A_PHOTO),
+        )
+
+        async def pick_avatar_click(e: ft.ControlEvent) -> None:
+            files = await avatar_picker.pick_files(
+                allow_multiple=False, file_type=ft.FilePickerFileType.IMAGE
+            )
+            if files:
+                nonlocal avatar_path
+                avatar_path = files[0].path
+                avatar_preview.foreground_image_src = avatar_path
+                avatar_preview.content = None
+                avatar_preview.update()
+
+        upload_avatar = ft.Column(
+            [
+                ft.IconButton(avatar_preview, on_click=pick_avatar_click),
+                ft.Text(
+                    localization.upload_avatar,
+                    size=14,
+                ),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=5,
+        )
+
+        name_field = ft.TextField(
+            label=localization.fullname,
+            value=tenant.name,
+        )
+        phone_field = ft.TextField(
+            label=localization.phone,
+            value=tenant.phone_number,
+            max_length=12,
+            counter=ft.Text("", size=0),
+        )
+        debt_field = ft.TextField(
+            label=localization.debt_in_total,
+            value=str(tenant.debt_sum),
+        )
+        error_text = ft.Text(color=ft.Colors.RED_500, visible=False)
+
+        async def handle_save(e: ft.ControlEvent) -> None:
+            """Валидирует поля, сохраняет изменения в БД и вызывает on_saved."""
+            name = (name_field.value or "").strip()
+            phone = (phone_field.value or "").strip()
+            debt_str = (debt_field.value or "").strip()
+
+            name_field.border = self.black_border if name else self.red_border
+            phone_field.border = self.black_border if phone else self.red_border
+            if not name or not phone:
+                self.page.update()
+                return
+
+            try:
+                debt_value = Decimal(debt_str) if debt_str else Decimal(0)
+                debt_field.border = self.black_border
+                error_text.visible = False
+            except InvalidOperation:
+                debt_field.border = self.red_border
+                error_text.value = localization.amount_only_can_be_digit
+                error_text.visible = True
+                self.page.update()
+                return
+
+            old_avatar_paths: list[str] = []
+            with session_factory() as db:
+                tenant_to_update = db.get(Tenant, tenant.id)
+                if tenant_to_update is None:
+                    snack = ft.SnackBar(
+                        ft.Text(localization.tenant_not_found),
+                        bgcolor=ft.Colors.RED_500,
+                        open=True,
+                    )
+                    self.page.overlay.append(snack)
+                    self.page.update()
+                    return
+
+                tenant_to_update.name = name
+                tenant_to_update.phone_number = phone
+                tenant_to_update.debt_sum = debt_value
+
+                if avatar_path:
+                    old_avatars = db.scalars(
+                        select(Image).where(
+                            and_(
+                                Image.object_id == tenant.id,
+                                Image.type == ImageType.tenant_avatar,
+                            )
+                        )
+                    ).all()
+                    for old_img in old_avatars:
+                        old_avatar_paths.append(old_img.path)
+                        db.delete(old_img)
+
+                db.commit()
+
+            if avatar_path:
+                for old_path in old_avatar_paths:
+                    Path(old_path).unlink(missing_ok=True)
+                await self.connector.save_image(
+                    image_path=avatar_path,
+                    object_id=tenant.id,
+                    img_type="tenant_avatar",
+                )
+
+            with session_factory() as db:
+                stmt = (
+                    select(Tenant)
+                    .where(Tenant.id == tenant.id)
+                    .options(
+                        selectinload(Tenant.avatar),
+                        selectinload(Tenant.docs),
+                        selectinload(Tenant.rentals),
                     )
                 )
-        else:
-            docs_row.controls.append(
-                ft.Text(
-                    localization.no_documents,
-                    size=14,
-                    color=ft.Colors.ON_SURFACE_VARIANT,
-                )
+                updated_tenant = db.scalars(stmt).unique().first()
+
+            if updated_tenant is not None:
+                on_saved(updated_tenant)
+
+        save_button = ft.Button(
+            localization.save,
+            icon=ft.Icons.SAVE,
+            on_click=handle_save,
+        )
+        cancel_button = ft.TextButton(
+            localization.cancel,
+            on_click=lambda _: on_cancel(),
+        )
+
+        return ft.Card(
+            content=ft.Container(
+                padding=15,
+                content=ft.Column(
+                    [
+                        ft.Container(
+                            content=upload_avatar,
+                            alignment=ft.Alignment.CENTER,
+                        ),
+                        name_field,
+                        phone_field,
+                        debt_field,
+                        error_text,
+                        ft.Row(
+                            [cancel_button, save_button],
+                            alignment=ft.MainAxisAlignment.END,
+                            spacing=10,
+                        ),
+                    ],
+                    spacing=12,
+                ),
             )
-
-        documents_block = ft.Container(
-            content=ft.Column(
-                [
-                    ft.Text(
-                        localization.documents,
-                        size=18,
-                        weight=ft.FontWeight.BOLD,
-                        color=ft.Colors.ON_SURFACE,
-                    ),
-                    docs_row,
-                ],
-                spacing=10,
-            ),
-            padding=14,
-            border_radius=12,
-            bgcolor=ft.Colors.SURFACE_CONTAINER,
-            margin=ft.Margin.symmetric(horizontal=5),
-        )
-
-        # --- 5. Ссылка на активную аренду ---
-        active_rental_btn = ft.Container()
-        if active_rental:
-            active_rental_btn = ft.Container(
-                content=ft.Button(
-                    f"{localization.current_rental} #{active_rental.id}",
-                    icon=ft.Icons.KEY,
-                    on_click=lambda _, r_id=active_rental.id: self.page.navigate(
-                        f"/rentals/{r_id}"
-                    ),
-                    icon_color=ft.Colors.PRIMARY,
-                ),
-                margin=ft.Margin.symmetric(horizontal=5),
-                alignment=ft.Alignment.CENTER,
-            )
-
-        # --- Диалог и кнопка удаления водителя ---
-        def close_tenant_dialog(e):
-            confirm_tenant_dialog.open = False
-            self.page.update()
-
-        async def delete_tenant_confirm(e):
-            # TODO: fix it so that EVERYTHING related is deleted
-            confirm_tenant_dialog.open = False
-            with session_factory() as db:
-                db.delete(tenant)
-                db.commit()
-            self.page.update()
-            await self.page.push_route("/tenants")
-
-        confirm_tenant_dialog = ft.AlertDialog(
-            title=ft.Text("Удалить профиль?"),
-            content=ft.Text(f"Вы точно хотите удалить водителя {tenant.name}?"),
-            actions=[
-                ft.TextButton(localization.back, on_click=close_tenant_dialog),
-                ft.TextButton(
-                    "Удалить",
-                    on_click=delete_tenant_confirm,
-                    style=ft.ButtonStyle(color=ft.Colors.ERROR),
-                ),
-            ],
-        )
-
-        def open_tenant_delete_dialog(e):
-            if confirm_tenant_dialog not in self.page.overlay:
-                self.page.overlay.append(confirm_tenant_dialog)
-            confirm_tenant_dialog.open = True
-            self.page.update()
-
-        delete_tenant_button = ft.IconButton(
-            icon=ft.Icons.DELETE_OUTLINE,
-            icon_color=ft.Colors.ERROR,
-            tooltip="Удалить водителя",
-            on_click=open_tenant_delete_dialog,
-        )
-
-        # TODO: больше функций редактирования как: добавить фото документа, удалить, изменить данные
-
-        return ft.View(
-            route=f"/tenants/{tenant_id}",
-            controls=[
-                ft.AppBar(
-                    leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
-                    title=ft.Text(
-                        localization.tenant_details,
-                        size=20,
-                        weight=ft.FontWeight.BOLD,
-                    ),
-                    actions=[delete_tenant_button],
-                ),
-                ft.Container(
-                    content=ft.Column(
-                        [
-                            tenant_info_card,
-                            documents_block,
-                            active_rental_btn,
-                        ],
-                        spacing=12,
-                        scroll=ft.ScrollMode.AUTO,
-                    ),
-                    padding=ft.Padding.symmetric(vertical=10),
-                    expand=True,
-                ),
-            ],
         )

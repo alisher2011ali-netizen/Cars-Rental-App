@@ -1,9 +1,21 @@
+from collections.abc import Callable, Sequence
 from datetime import datetime
+from pathlib import Path
 
 import flet as ft
-from core.models import Car, Payment, PaymentType, Rental, Tenant
+from core.models import (
+    Car,
+    Image,
+    ImageType,
+    Payment,
+    PaymentType,
+    Rental,
+    Tenant,
+    session_factory,
+)
 from services.connector import Connector
 from services.localization import localization
+from sqlalchemy import select
 
 
 class Builder:
@@ -131,36 +143,14 @@ class Builder:
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             )
 
-            # Track accumulated drag offset and lock further triggers until the gesture ends to avoid rapid multi-skips
-            drag_state = {"accumulated_delta": 0.0, "swiped": False}
-            threshold = 40.0
-
-            def on_horizontal_drag_start(e: ft.DragStartEvent) -> None:
-                drag_state["accumulated_delta"] = 0.0
-                drag_state["swiped"] = False
-
-            def on_horizontal_drag_update(e: ft.DragUpdateEvent) -> None:
-                if drag_state["swiped"]:
-                    return
-
-                drag_state["accumulated_delta"] += e.primary_delta or 0.0
-
-                if drag_state["accumulated_delta"] > threshold:
-                    self._prev_image(car.id, car_images, image_container, indicator)
-                    drag_state["swiped"] = True
-                elif drag_state["accumulated_delta"] < -threshold:
-                    self._next_image(car.id, car_images, image_container, indicator)
-                    drag_state["swiped"] = True
-
-            def on_horizontal_drag_end(e: ft.DragEndEvent) -> None:
-                drag_state["accumulated_delta"] = 0.0
-                drag_state["swiped"] = False
-
-            image_with_swipe = ft.GestureDetector(
-                content=image_container,
-                on_horizontal_drag_start=on_horizontal_drag_start,
-                on_horizontal_drag_update=on_horizontal_drag_update,
-                on_horizontal_drag_end=on_horizontal_drag_end,
+            image_with_swipe = self.wrap_horizontal_swipe(
+                image_container,
+                on_prev=lambda: self._prev_image(
+                    car.id, car_images, image_container, indicator
+                ),
+                on_next=lambda: self._next_image(
+                    car.id, car_images, image_container, indicator
+                ),
                 on_tap=go_to_details,
             )
 
@@ -266,6 +256,379 @@ class Builder:
 
             indicator.value = f"{current}/{len(images)}"
             indicator.update()
+
+    def wrap_horizontal_swipe(
+        self,
+        control: ft.Control,
+        on_prev: Callable[[], None],
+        on_next: Callable[[], None],
+        *,
+        threshold: float = 40.0,
+        on_tap: Callable[[ft.ControlEvent], None] | None = None,
+        enable_wheel: bool = False,
+    ) -> ft.GestureDetector:
+        """Wrap a control with horizontal drag-to-swipe and optional mouse-wheel navigation."""
+        drag_state = {"accumulated_delta": 0.0, "swiped": False}
+
+        def on_horizontal_drag_start(e: ft.DragStartEvent) -> None:
+            drag_state["accumulated_delta"] = 0.0
+            drag_state["swiped"] = False
+
+        def on_horizontal_drag_update(e: ft.DragUpdateEvent) -> None:
+            if drag_state["swiped"]:
+                return
+            drag_state["accumulated_delta"] += e.primary_delta or 0.0
+            if drag_state["accumulated_delta"] > threshold:
+                on_prev()
+                drag_state["swiped"] = True
+            elif drag_state["accumulated_delta"] < -threshold:
+                on_next()
+                drag_state["swiped"] = True
+
+        def on_horizontal_drag_end(e: ft.DragEndEvent) -> None:
+            drag_state["accumulated_delta"] = 0.0
+            drag_state["swiped"] = False
+
+        def on_scroll(e: ft.ScrollEvent) -> None:
+            delta = e.scroll_delta.y or e.scroll_delta.x
+            if delta > 0:
+                on_next()
+            elif delta < 0:
+                on_prev()
+
+        return ft.GestureDetector(
+            content=control,
+            on_tap=on_tap,
+            on_horizontal_drag_start=on_horizontal_drag_start,
+            on_horizontal_drag_update=on_horizontal_drag_update,
+            on_horizontal_drag_end=on_horizontal_drag_end,
+            on_scroll=on_scroll if enable_wheel else None,
+        )
+
+    def wrap_horizontal_scroll(self, row: ft.Row) -> ft.GestureDetector:
+        """Enable mouse-wheel and mouse-drag horizontal scrolling for a scrollable Row on desktop."""
+        scroll_state: dict[str, float | None] = {"pixels": 0.0, "max": None}
+        drag_acc = [0.0]
+
+        def on_row_scroll(e: ft.OnScrollEvent) -> None:
+            scroll_state["pixels"] = e.pixels
+            scroll_state["max"] = e.max_scroll_extent
+
+        row.on_scroll = on_row_scroll
+
+        async def scroll_by(delta: float, duration: int) -> None:
+            if not delta:
+                return
+            max_extent = scroll_state["max"]
+            if max_extent is not None:
+                target = max(0.0, min(max_extent, (scroll_state["pixels"] or 0.0) + delta))
+                scroll_state["pixels"] = target
+                await row.scroll_to(offset=target, duration=duration)
+            else:
+                await row.scroll_to(delta=delta, duration=duration)
+
+        async def on_wheel_scroll(e: ft.ScrollEvent) -> None:
+            delta = e.scroll_delta.x or e.scroll_delta.y
+            if delta:
+                await scroll_by(delta, duration=50)
+
+        def on_horizontal_drag_start(e: ft.DragStartEvent) -> None:
+            drag_acc[0] = 0.0
+
+        async def on_horizontal_drag_update(e: ft.DragUpdateEvent) -> None:
+            drag_acc[0] += e.primary_delta or 0.0
+            if abs(drag_acc[0]) >= 10.0:
+                step = -drag_acc[0]
+                drag_acc[0] = 0.0
+                await scroll_by(step, duration=0)
+
+        return ft.GestureDetector(
+            content=row,
+            allowed_devices=[
+                ft.PointerDeviceType.MOUSE,
+                ft.PointerDeviceType.TRACKPAD,
+            ],
+            on_scroll=on_wheel_scroll,
+            on_horizontal_drag_start=on_horizontal_drag_start,
+            on_horizontal_drag_update=on_horizontal_drag_update,
+        )
+
+    def _delete_stored_image(self, image: Image) -> None:
+        """Delete an Image record from the database and remove its file from disk."""
+        with session_factory() as db:
+            db_img = db.get(Image, image.id)
+            if db_img is not None:
+                db.delete(db_img)
+                db.commit()
+        if image.path:
+            Path(image.path).unlink(missing_ok=True)
+
+    def build_image_gallery(
+        self,
+        images: Sequence[str | Image],
+        on_delete: Callable[[int], None] | None = None,
+        delete_confirm_title: str = "Удалить изображение?",
+        delete_confirm_text: str = "Файл будет удалён с устройства без возможности восстановления.",
+    ) -> Callable[[int], None]:
+        """Attach a fullscreen modal image gallery to the page overlay and return an opener callback."""
+        current_index = [0]
+
+        def get_src(item: str | Image) -> str:
+            return item if isinstance(item, str) else item.path
+
+        gallery_img = ft.Image(
+            src=get_src(images[0]) if images else "",
+            fit=ft.BoxFit.CONTAIN,
+            expand=True,
+        )
+        gallery_counter = ft.Text(
+            size=16,
+            color=ft.Colors.ON_SURFACE,
+            weight=ft.FontWeight.BOLD,
+        )
+
+        def update_gallery(refresh: bool = True) -> None:
+            if not images:
+                return
+            gallery_img.src = get_src(images[current_index[0]])
+            gallery_counter.value = f"{current_index[0] + 1} / {len(images)}"
+            if refresh:
+                gallery_img.update()
+                gallery_counter.update()
+
+        def close_gallery(e: ft.ControlEvent) -> None:
+            gallery_overlay.visible = False
+            self.page.update()
+
+        def next_img(e: ft.ControlEvent | None) -> None:
+            if current_index[0] < len(images) - 1:
+                current_index[0] += 1
+                update_gallery()
+
+        def prev_img(e: ft.ControlEvent | None) -> None:
+            if current_index[0] > 0:
+                current_index[0] -= 1
+                update_gallery()
+
+        def delete_img(e: ft.ControlEvent) -> None:
+            if on_delete is None:
+                close_gallery(e)
+                return
+
+            idx_to_delete = current_index[0]
+
+            def cancel_delete(ev: ft.ControlEvent) -> None:
+                self.page.pop_dialog()
+
+            def confirm_delete(ev: ft.ControlEvent) -> None:
+                self.page.pop_dialog()
+                close_gallery(ev)
+                on_delete(idx_to_delete)
+
+            confirm_dialog = ft.AlertDialog(
+                title=ft.Text(delete_confirm_title),
+                content=ft.Text(delete_confirm_text),
+                actions=[
+                    ft.TextButton(localization.cancel, on_click=cancel_delete),
+                    ft.TextButton(
+                        "Удалить",
+                        on_click=confirm_delete,
+                        style=ft.ButtonStyle(color=ft.Colors.ERROR),
+                    ),
+                ],
+            )
+            self.page.show_dialog(confirm_dialog)
+
+        gallery_overlay = ft.Container(
+            content=ft.Stack(
+                [
+                    self.wrap_horizontal_swipe(
+                        ft.Container(
+                            content=gallery_img,
+                            alignment=ft.Alignment.CENTER,
+                            expand=True,
+                        ),
+                        on_prev=lambda: prev_img(None),
+                        on_next=lambda: next_img(None),
+                        on_tap=close_gallery,
+                        enable_wheel=True,
+                    ),
+                    ft.Container(
+                        content=ft.IconButton(
+                            ft.Icons.DELETE,
+                            icon_color=ft.Colors.WHITE,
+                            on_click=delete_img,
+                        ),
+                        bgcolor=ft.Colors.with_opacity(0.6, ft.Colors.RED),
+                        border_radius=8,
+                        top=20,
+                        right=20,
+                    ),
+                    ft.Container(
+                        content=ft.IconButton(
+                            ft.Icons.CLOSE,
+                            icon_color=ft.Colors.ON_SURFACE,
+                            on_click=close_gallery,
+                        ),
+                        top=20,
+                        left=20,
+                    ),
+                    ft.Row(
+                        [
+                            ft.IconButton(
+                                ft.Icons.ARROW_BACK_IOS,
+                                icon_color=ft.Colors.ON_SURFACE,
+                                on_click=prev_img,
+                            ),
+                            gallery_counter,
+                            ft.IconButton(
+                                ft.Icons.ARROW_FORWARD_IOS,
+                                icon_color=ft.Colors.ON_SURFACE,
+                                on_click=next_img,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        bottom=40,
+                        left=20,
+                        right=20,
+                    ),
+                ],
+                expand=True,
+            ),
+            bgcolor=ft.Colors.with_opacity(0.95, ft.Colors.SURFACE),
+            visible=False,
+            expand=True,
+            left=0,
+            top=0,
+            right=0,
+            bottom=0,
+        )
+
+        # Attach overlay only once to prevent duplicate controls accumulation in the root page tree
+        if gallery_overlay not in self.page.overlay:
+            self.page.overlay.append(gallery_overlay)
+
+        def open_gallery(index: int) -> None:
+            """Display the modal gallery at the specified image index."""
+            if not images or not (0 <= index < len(images)):
+                return
+            current_index[0] = index
+            update_gallery(refresh=False)
+            gallery_overlay.visible = True
+            self.page.update()
+
+        return open_gallery
+
+    def build_documents_block(
+        self,
+        object_id: int,
+        img_type: ImageType,
+        initial_docs: Sequence[Image],
+    ) -> ft.Container:
+        """Build a document thumbnails block with upload, gallery preview, and deletion."""
+        docs: list[Image] = list(initial_docs)
+        docs_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=10)
+        file_picker = ft.FilePicker()
+
+        def render_docs() -> None:
+            docs_row.controls.clear()
+            if docs:
+                for i, doc in enumerate(docs):
+                    docs_row.controls.append(
+                        ft.GestureDetector(
+                            content=ft.Container(
+                                content=ft.Image(
+                                    src=doc.path,
+                                    width=110,
+                                    height=110,
+                                    fit=ft.BoxFit.COVER,
+                                    border_radius=8,
+                                ),
+                                border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                                border_radius=8,
+                            ),
+                            on_tap=lambda _, idx=i: open_gallery(idx),
+                        )
+                    )
+            else:
+                docs_row.controls.append(
+                    ft.Text(
+                        localization.no_documents,
+                        size=14,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    )
+                )
+
+        def delete_doc(index: int) -> None:
+            if not (0 <= index < len(docs)):
+                return
+            self._delete_stored_image(docs[index])
+            docs.pop(index)
+            render_docs()
+            docs_row.update()
+
+        open_gallery = self.build_image_gallery(
+            docs,
+            on_delete=delete_doc,
+            delete_confirm_title="Удалить документ?",
+            delete_confirm_text="Документ будет удалён навсегда с устройства и из базы данных.",
+        )
+
+        async def on_add_doc_click(e: ft.ControlEvent) -> None:
+            files = await file_picker.pick_files(
+                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
+            )
+            if not files:
+                return
+
+            for file in files:
+                await self.connector.save_image(
+                    image_path=file.path,
+                    object_id=object_id,
+                    img_type=img_type.value,
+                )
+
+            with session_factory() as db:
+                refreshed = db.scalars(
+                    select(Image).where(
+                        Image.object_id == object_id,
+                        Image.type == img_type,
+                    )
+                ).all()
+            docs[:] = refreshed
+            render_docs()
+            docs_row.update()
+
+        render_docs()
+
+        return ft.Container(
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Text(
+                                localization.documents,
+                                size=18,
+                                weight=ft.FontWeight.BOLD,
+                                color=ft.Colors.ON_SURFACE,
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.ADD_PHOTO_ALTERNATE_OUTLINED,
+                                icon_color=ft.Colors.PRIMARY,
+                                tooltip=localization.add_photo,
+                                on_click=on_add_doc_click,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                    self.wrap_horizontal_scroll(docs_row),
+                ],
+                spacing=10,
+            ),
+            padding=14,
+            border_radius=12,
+            bgcolor=ft.Colors.SURFACE_CONTAINER,
+        )
 
     def build_snack_bar(self, text: str) -> ft.SnackBar:
         return ft.SnackBar(

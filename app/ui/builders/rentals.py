@@ -447,7 +447,9 @@ class RentalBuilder(Builder):
             ]
             tenants = [
                 (t.id, f"{t.name} ({t.phone_number})")
-                for t in db.scalars(select(Tenant)).all()
+                for t in db.scalars(
+                    select(Tenant).where(Tenant.is_archived.is_(False))
+                ).all()
             ]
 
         if not cars or not tenants:
@@ -936,41 +938,74 @@ class RentalBuilder(Builder):
             ft.Text(rental.notes, italic=True) if rental.notes else ft.Container()
         )
 
+        confirm_word = "ПОДТВЕРДИТЬ"
+
+        def on_confirm_input_change(e: ft.ControlEvent) -> None:
+            is_ready = (confirm_input.value or "").strip() == confirm_word
+            if confirm_btn.disabled == is_ready:
+                confirm_btn.disabled = not is_ready
+                confirm_btn.update()
+
+        confirm_input = ft.TextField(
+            hint_text=confirm_word,
+            on_change=on_confirm_input_change,
+        )
+
         async def confirm_delete(e: ft.ControlEvent) -> None:
             """Удаляет аренду из базы данных после подтверждения и возвращает к списку."""
+            if (confirm_input.value or "").strip() != confirm_word:
+                return
             with session_factory() as db:
                 rental_to_delete = db.get(Rental, rental_id)
                 if rental_to_delete:
                     db.delete(rental_to_delete)
                     db.commit()
             self.page.pop_dialog()
-            self.get_complete_snack_bar()
+            self.page.overlay.append(self.build_snack_bar("Аренда удалена"))
             await self.page.push_route("/rentals")
 
         def close_dialog(e: ft.ControlEvent) -> None:
             """Закрывает диалоговое окно подтверждения удаления."""
             self.page.pop_dialog()
 
+        confirm_btn = ft.TextButton(
+            "Да",
+            on_click=confirm_delete,
+            disabled=True,
+            style=ft.ButtonStyle(color=ft.Colors.RED_500),
+        )
+
         delete_dialog = ft.AlertDialog(
             modal=True,
-            title=ft.Text(localization.delete_rental_title),
-            content=ft.Text(localization.delete_rental_confirm),
+            title=ft.Text("Удалить аренду?"),
+            content=ft.Column(
+                [
+                    ft.Text(
+                        f"Аренда #{rental_id} будет удалена без возможности восстановления. "
+                        f'Для подтверждения введите "{confirm_word}" и нажмите «Да».'
+                    ),
+                    confirm_input,
+                ],
+                tight=True,
+                spacing=12,
+            ),
             actions=[
                 ft.TextButton(localization.cancel, on_click=close_dialog),
-                ft.TextButton(
-                    localization.delete,
-                    on_click=confirm_delete,
-                    style=ft.ButtonStyle(color=ft.Colors.RED_500),
-                ),
+                confirm_btn,
             ],
         )
 
+        def open_delete_dialog(e: ft.ControlEvent) -> None:
+            confirm_input.value = ""
+            confirm_btn.disabled = True
+            self.page.show_dialog(delete_dialog)
+
         delete_button = ft.Button(
-            localization.delete,
+            "Удалить аренду",
             icon=ft.Icons.DELETE,
             bgcolor=ft.Colors.RED_500,
             color=ft.Colors.WHITE,
-            on_click=lambda _: self.page.show_dialog(delete_dialog),
+            on_click=open_delete_dialog,
         )
 
         content = ft.Column(

@@ -170,6 +170,7 @@ class Tenant(Base):
         name (str): Full legal name of the tenant.
         phone_number (str): Primary contact phone number.
         debt_sum (Decimal): Outstanding debt balance.
+        is_archived (bool): Whether the tenant is hidden in the archive.
         avatar (Image): Read-only reference to the tenant's profile avatar.
         docs (list[Image]): Read-only reference to the tenant's documents.
         created_at (datetime): Timestamp when the record was created.
@@ -184,6 +185,7 @@ class Tenant(Base):
 
     phone_number: Mapped[str] = mapped_column(String(20), nullable=False)
     debt_sum: Mapped[Decimal] = mapped_column(DECIMAL, default=Decimal(0))
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Use explicit string interpolation in primaryjoin to filter by type.
     avatar: Mapped["Image"] = relationship(
@@ -312,3 +314,12 @@ class Payment(Base):
 def init_db() -> None:
     """Create database."""
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        cols = {
+            row[1]
+            for row in conn.exec_driver_sql("PRAGMA table_info(tenants)").fetchall()
+        }
+        if "is_archived" not in cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE tenants ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT 0"
+            )

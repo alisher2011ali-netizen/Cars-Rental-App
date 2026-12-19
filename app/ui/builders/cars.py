@@ -1,9 +1,10 @@
 import logging
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 import flet as ft
-from core.models import Car, CarStatus, Rental, session_factory
+from core.models import Car, CarStatus, Image, ImageType, Rental, session_factory
 from services.localization import localization
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
@@ -204,7 +205,11 @@ class CarBuilder(Builder):
             stmt = (
                 select(Car)
                 .where(Car.id == car_id)
-                .options(selectinload(Car.images), selectinload(Car.rentals))
+                .options(
+                    selectinload(Car.images),
+                    selectinload(Car.docs),
+                    selectinload(Car.rentals),
+                )
             )
             car = db.scalars(stmt).first()
 
@@ -223,137 +228,46 @@ class CarBuilder(Builder):
                 ],
             )
 
-        car_images = car.images
-        # Use a single-item list to enable state mutation across nested closure scopes
-        current_index = [0]
+        car_images: list[Image] = list(car.images)
+        images_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=10)
 
-        gallery_img = ft.Image(
-            src=car_images[0].path if car_images else "",
-            fit=ft.BoxFit.CONTAIN,
-            expand=True,
-        )
-        gallery_counter = ft.Text(
-            size=16, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD
-        )
-
-        def update_gallery() -> None:
+        def render_car_images() -> None:
+            images_row.controls.clear()
             if car_images:
-                gallery_img.src = car_images[current_index[0]].path
-                gallery_counter.value = f"{current_index[0] + 1} / {len(car_images)}"
-                gallery_img.update()
-                gallery_counter.update()
-
-        def close_gallery(e: ft.ControlEvent) -> None:
-            gallery_overlay.visible = False
-            self.page.update()
-
-        def next_img(e: ft.ControlEvent) -> None:
-            if current_index[0] < len(car_images) - 1:
-                current_index[0] += 1
-                update_gallery()
-
-        def prev_img(e: ft.ControlEvent) -> None:
-            if current_index[0] > 0:
-                current_index[0] -= 1
-                update_gallery()
-
-        def delete_img(e: ft.ControlEvent) -> None:
-            close_gallery(e)
-            # TODO: delete image
-
-        gallery_overlay = ft.Container(
-            content=ft.Stack(
-                [
-                    ft.Container(
-                        content=gallery_img,
-                        alignment=ft.Alignment.CENTER,
-                        on_click=close_gallery,
-                        expand=True,
-                    ),
-                    ft.Container(
-                        content=ft.IconButton(
-                            ft.Icons.DELETE,
-                            icon_color=ft.Colors.WHITE,
-                            on_click=delete_img,
-                        ),
-                        bgcolor=ft.Colors.with_opacity(0.6, ft.Colors.RED),
-                        border_radius=8,
-                        top=20,
-                        right=20,
-                    ),
-                    ft.Container(
-                        content=ft.IconButton(
-                            ft.Icons.CLOSE,
-                            icon_color=ft.Colors.WHITE,
-                            on_click=close_gallery,
-                        ),
-                        top=20,
-                        left=20,
-                    ),
-                    ft.Row(
-                        [
-                            ft.IconButton(
-                                ft.Icons.ARROW_BACK_IOS,
-                                icon_color=ft.Colors.WHITE,
-                                on_click=prev_img,
+                for i, img in enumerate(car_images):
+                    images_row.controls.append(
+                        ft.GestureDetector(
+                            content=ft.Image(
+                                src=img.path,
+                                width=266,
+                                height=200,
+                                fit=ft.BoxFit.COVER,
+                                border_radius=8,
                             ),
-                            gallery_counter,
-                            ft.IconButton(
-                                ft.Icons.ARROW_FORWARD_IOS,
-                                icon_color=ft.Colors.WHITE,
-                                on_click=next_img,
-                            ),
-                        ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        bottom=40,
-                        left=20,
-                        right=20,
-                    ),
-                ],
-                expand=True,
-            ),
-            bgcolor=ft.Colors.with_opacity(0.95, ft.Colors.SURFACE),
-            visible=False,
-            expand=True,
-            left=0,
-            top=0,
-            right=0,
-            bottom=0,
-        )
-
-        # Attach overlay only once to prevent duplicate controls accumulation in the root page tree
-        if gallery_overlay not in self.page.overlay:
-            self.page.overlay.append(gallery_overlay)
-
-        def open_gallery(e: ft.ControlEvent, index: int) -> None:
-            """Display the modal gallery."""
-            if not car_images:
-                return
-            current_index[0] = index
-            update_gallery()
-            gallery_overlay.visible = True
-            self.page.update()
-
-        images_row = ft.Row(scroll=ft.ScrollMode.HIDDEN, spacing=10)
-        if car_images:
-            for i, img in enumerate(car_images):
-                images_row.controls.append(
-                    ft.GestureDetector(
-                        content=ft.Image(
-                            src=img.path,
-                            width=266,
-                            height=200,
-                            fit=ft.BoxFit.COVER,
-                            border_radius=8,
-                        ),
-                        # Bind the current iteration index as a default argument to prevent late-binding loop capture
-                        on_tap=lambda e, idx=i: open_gallery(e, idx),
+                            # Bind the current iteration index as a default argument to prevent late-binding loop capture
+                            on_tap=lambda _, idx=i: open_gallery(idx),
+                        )
                     )
+            else:
+                images_row.controls.append(
+                    ft.Text(localization.no_photo, color=ft.Colors.ON_SURFACE_VARIANT)
                 )
-        else:
-            images_row.controls.append(
-                ft.Text(localization.no_photo, color=ft.Colors.ON_SURFACE_VARIANT)
-            )
+
+        def delete_car_image(index: int) -> None:
+            if not (0 <= index < len(car_images)):
+                return
+            self._delete_stored_image(car_images[index])
+            car_images.pop(index)
+            render_car_images()
+            images_row.update()
+
+        open_gallery = self.build_image_gallery(
+            car_images,
+            on_delete=delete_car_image,
+            delete_confirm_title="Удалить фото?",
+            delete_confirm_text="Фотография будет удалена навсегда с устройства и из базы данных.",
+        )
+        render_car_images()
 
         file_picker = ft.FilePicker()
 
@@ -369,6 +283,7 @@ class CarBuilder(Builder):
                     image_path=file.path, object_id=car.id, img_type="car_photo"
                 )
 
+            persist_notes()
             new_view = self.build_car_details_view(car.id)
             if self.page.views:
                 self.page.views[-1] = new_view
@@ -443,16 +358,34 @@ class CarBuilder(Builder):
             async def confirm_action(ev: ft.ControlEvent) -> None:
                 """Выполняет полное удаление или перенос в архив."""
                 dialog.open = False
+                image_paths: list[str] = []
                 with session_factory() as db:
                     db_car = db.get(Car, car.id)
                     if db_car:
                         if is_permanent_delete:
-                            # Удаляем полностью (фотографии удалятся каскадно, если настроен cascade)
+                            # Удаляем полностью вместе со связанными изображениями и файлами
+                            car_imgs = db.scalars(
+                                select(Image).where(
+                                    and_(
+                                        Image.object_id == car.id,
+                                        Image.type.in_(
+                                            [ImageType.car_photo, ImageType.car_doc]
+                                        ),
+                                    )
+                                )
+                            ).all()
+                            for img in car_imgs:
+                                image_paths.append(img.path)
+                                db.delete(img)
                             db.delete(db_car)
                         else:
                             # Переводим в архив, сохраняя финансовую историю
                             db_car.status = CarStatus.ARCHIVED
                         db.commit()
+
+                for path in image_paths:
+                    if path:
+                        Path(path).unlink(missing_ok=True)
 
                 self.page.update()
                 await self.page.push_route("/cars")
@@ -508,10 +441,11 @@ class CarBuilder(Builder):
 
             Если передан обновлённый объект автомобиля, пересобирает карточку характеристик.
             """
-            nonlocal is_editing, car_info
+            nonlocal is_editing, car_info, car
             is_editing = False
             if updated_car is not None:
                 # Пересобираем car_info с актуальными данными после сохранения
+                car = updated_car
                 car_info = self.build_car_specs_card(updated_car)
             specs_container.content = car_info
             edit_button.icon = ft.Icons.EDIT
@@ -540,27 +474,119 @@ class CarBuilder(Builder):
             ft.Text(localization.edit), icon=ft.Icons.EDIT, on_click=toggle_edit_mode
         )
 
+        saved_notes = (car.notes or "").strip()
+
+        def persist_notes() -> None:
+            """Persist modified vehicle notes to the database."""
+            nonlocal saved_notes
+            new_notes = (notes_field.value or "").strip()
+            if new_notes == saved_notes:
+                if save_notes_btn.visible:
+                    save_notes_btn.visible = False
+                    save_notes_btn.update()
+                return
+
+            with session_factory() as db:
+                db_car = db.get(Car, car.id)
+                if db_car is None:
+                    return
+                db_car.notes = new_notes or None
+                db.commit()
+
+            saved_notes = new_notes
+            car.notes = new_notes or None
+            save_notes_btn.visible = False
+            save_notes_btn.update()
+
+        def on_notes_change(e: ft.ControlEvent) -> None:
+            has_changes = (notes_field.value or "").strip() != saved_notes
+            if save_notes_btn.visible != has_changes:
+                save_notes_btn.visible = has_changes
+                save_notes_btn.update()
+
+        def on_notes_blur(e: ft.ControlEvent) -> None:
+            persist_notes()
+
+        save_notes_btn = ft.IconButton(
+            icon=ft.Icons.CHECK,
+            icon_size=18,
+            icon_color=ft.Colors.PRIMARY,
+            tooltip=localization.save,
+            visible=False,
+            width=28,
+            height=28,
+            style=ft.ButtonStyle(padding=0),
+            on_click=lambda _: persist_notes(),
+        )
+        notes_field = ft.TextField(
+            value=saved_notes,
+            hint_text=localization.no_notes,
+            multiline=True,
+            min_lines=2,
+            max_lines=6,
+            max_length=500,
+            border=ft.NoInputBorder(),
+            on_change=on_notes_change,
+            on_blur=on_notes_blur,
+        )
+        notes_card = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+            border_radius=12,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            content=ft.Column(
+                spacing=4,
+                controls=[
+                    ft.Row(
+                        height=28,
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Text(
+                                localization.notes,
+                                size=12,
+                                color=ft.Colors.GREY_500,
+                            ),
+                            save_notes_btn,
+                        ],
+                    ),
+                    notes_field,
+                ],
+            ),
+        )
+
+        documents_block = self.build_documents_block(
+            car.id, ImageType.car_doc, car.docs
+        )
+
+        async def handle_back(e: ft.ControlEvent) -> None:
+            persist_notes()
+            await self.go_back(e)
+
         return ft.View(
             route=f"/cars/{car_id}",
             controls=[
                 ft.AppBar(
                     title=ft.Text(f"{localization.car_details} #{car_id}"),
-                    leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
+                    leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=handle_back),
                     actions=[edit_button],
                 ),
                 ft.Container(
                     content=ft.Column(
                         [
-                            images_row,
+                            self.wrap_horizontal_scroll(images_row),
                             add_photo_btn,
                             ft.Divider(height=30),
                             specs_container,
+                            notes_card,
+                            documents_block,
                             ft.Row(
                                 [active_rental_btn, remove_car_button],
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                             ),
                         ],
                         scroll=ft.ScrollMode.AUTO,
+                        spacing=12,
                     ),
                     padding=20,
                     expand=True,
@@ -645,21 +671,6 @@ class CarBuilder(Builder):
                         ft.Icons.CALENDAR_TODAY_OUTLINED,
                         localization.year_of_production,
                         str(car.year),
-                    ),
-                    ft.Divider(height=1),
-                    # Блок заметок
-                    ft.Column(
-                        spacing=4,
-                        controls=[
-                            ft.Text(
-                                localization.notes, size=12, color=ft.Colors.GREY_500
-                            ),
-                            ft.Text(
-                                car.notes or localization.no_notes,
-                                size=14,
-                                italic=not bool(car.notes),
-                            ),
-                        ],
                     ),
                 ],
             ),
