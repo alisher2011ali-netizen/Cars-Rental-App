@@ -1,22 +1,30 @@
 import asyncio
 import logging
 import platform
+import shutil
+import sqlite3
+import tempfile
 import uuid
+import zipfile
+from contextlib import closing
 from pathlib import Path
 
 import httpx
 from core.config import config
 from core.models import (
+    Car,
     Image,
     ImageType,
     Payment,
     PaymentType,
+    Rental,
+    Tenant,
     session_factory,
 )
 from parsing.parser import process_sber_pdf
 from PIL import Image as PILImage
 from PIL import ImageOps
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 IMAGE_SUBDIRS: dict[str, str] = {
     "car_photo": "cars/photos",
@@ -185,3 +193,74 @@ class Connector:
         except Exception:
             logger.exception(f"Failed to send diagnostic report to '{target_url}'.")
             return False, "Не удалось подключиться к серверу."
+
+    def _build_backup_bytes_sync(self) -> bytes:
+        """Create a ZIP archive bytes buffer containing a consistent SQLite snapshot and images."""
+        data_root = Path(config.app_data_path)
+        db_file = data_root / "main.db"
+        images_dir = data_root / "images"
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_root = Path(tmp_dir)
+            zip_path = tmp_root / "backup.zip"
+            file_count = 0
+
+            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                if db_file.exists():
+                    snapshot_db = tmp_root / "main.db"
+                    with (
+                        closing(sqlite3.connect(str(db_file))) as src_conn,
+                        closing(sqlite3.connect(str(snapshot_db))) as dst_conn,
+                    ):
+                        src_conn.backup(dst_conn)
+                    zf.write(snapshot_db, arcname="main.db")
+                    file_count += 1
+                else:
+                    logger.warning(
+                        f"Database file not found at '{db_file}' while creating backup."
+                    )
+
+                if images_dir.exists():
+                    for img_file in images_dir.rglob("*"):
+                        if img_file.is_file():
+                            arcname = (
+                                Path("images") / img_file.relative_to(images_dir)
+                            ).as_posix()
+                            zf.write(img_file, arcname=arcname)
+                            file_count += 1
+
+            zip_bytes = zip_path.read_bytes()
+        logger.info(
+            f"Backup archive created: {file_count} file(s), {len(zip_bytes)} bytes."
+        )
+        return zip_bytes
+
+    async def create_backup_bytes(self) -> bytes:
+        """Build a backup ZIP archive asynchronously without blocking the UI loop."""
+        return await asyncio.to_thread(self._build_backup_bytes_sync)
+
+    def _clear_all_data_sync(self) -> None:
+        """Delete all database records and remove stored images from disk."""
+        with session_factory() as db:
+            db.execute(delete(Payment))
+            db.execute(delete(Rental))
+            db.execute(delete(Image))
+            db.execute(delete(Car))
+            db.execute(delete(Tenant))
+            db.commit()
+
+        images_dir = Path(config.app_data_path) / "images"
+        if images_dir.exists():
+            shutil.rmtree(images_dir, ignore_errors=True)
+
+    async def clear_all_data(self) -> bool:
+        """Erase all user data from database and storage."""
+        try:
+            await asyncio.to_thread(self._clear_all_data_sync)
+            logger.warning(
+                "All application data (database records and images) cleared by user."
+            )
+            return True
+        except Exception:
+            logger.exception("Failed to clear all application data.")
+            return False

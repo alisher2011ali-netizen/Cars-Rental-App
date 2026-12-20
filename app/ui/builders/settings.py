@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 import flet as ft
 from services.localization import localization
@@ -284,22 +285,284 @@ class SettingsBuilder(Builder):
             text_align=ft.TextAlign.CENTER,
         )
 
-        content = ft.Column(
-            [
-                preferences_card,
-                report_card,
-                ft.Container(content=footer, alignment=ft.Alignment.CENTER, padding=8),
+        general_tab_content = ft.Container(
+            padding=16,
+            expand=True,
+            content=ft.Column(
+                [
+                    preferences_card,
+                    report_card,
+                    ft.Container(
+                        content=footer, alignment=ft.Alignment.CENTER, padding=8
+                    ),
+                ],
+                spacing=16,
+                scroll=ft.ScrollMode.AUTO,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+        )
+
+        # --- Вкладка "Данные": резервная копия и очистка ---
+        backup_picker = ft.FilePicker()
+        backup_spinner = ft.ProgressRing(
+            width=18,
+            height=18,
+            stroke_width=2,
+            visible=False,
+        )
+
+        async def on_create_backup(e: ft.ControlEvent) -> None:
+            backup_btn.disabled = True
+            backup_spinner.visible = True
+            self.page.update()
+
+            try:
+                zip_bytes = await self.connector.create_backup_bytes()
+                default_name = f"cars_rental_backup_{datetime.now():%Y%m%d_%H%M%S}.zip"
+                saved_path = await backup_picker.save_file(
+                    dialog_title="Сохранить резервную копию",
+                    file_name=default_name,
+                    file_type=ft.FilePickerFileType.CUSTOM,
+                    allowed_extensions=["zip"],
+                    src_bytes=zip_bytes,
+                )
+                if saved_path:
+                    logger.info(f"Backup saved to '{saved_path}'.")
+                    snack = ft.SnackBar(
+                        content=ft.Text("Резервная копия сохранена!"),
+                        bgcolor=ft.Colors.GREEN_600,
+                        open=True,
+                    )
+                    self.page.overlay.append(snack)
+                else:
+                    logger.info("Backup save cancelled by user.")
+            except Exception:
+                logger.exception("Failed to create or save backup archive.")
+                snack = ft.SnackBar(
+                    content=ft.Text("Не удалось создать резервную копию."),
+                    bgcolor=ft.Colors.ERROR,
+                    open=True,
+                )
+                self.page.overlay.append(snack)
+            finally:
+                backup_btn.disabled = False
+                backup_spinner.visible = False
+                self.page.update()
+
+        backup_btn = ft.Button(
+            "Создать копию",
+            icon=ft.Icons.DOWNLOAD,
+            on_click=on_create_backup,
+        )
+
+        backup_card = ft.Container(
+            padding=16,
+            border_radius=14,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            content=ft.Column(
+                spacing=12,
+                controls=[
+                    ft.Row(
+                        spacing=10,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.BACKUP_OUTLINED,
+                                color=ft.Colors.PRIMARY,
+                                size=22,
+                            ),
+                            ft.Column(
+                                spacing=2,
+                                expand=True,
+                                controls=[
+                                    ft.Text(
+                                        "Резервная копия",
+                                        size=16,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=ft.Colors.ON_SURFACE,
+                                    ),
+                                    ft.Text(
+                                        "Архив с базой данных (main.db) и всеми изображениями",
+                                        size=12,
+                                        color=ft.Colors.ON_SURFACE_VARIANT,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.END,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=10,
+                        controls=[backup_spinner, backup_btn],
+                    ),
+                ],
+            ),
+        )
+
+        # --- Очистка всех данных с подтверждением "ПОДТВЕРДИТЬ" ---
+        confirm_word = "ПОДТВЕРДИТЬ"
+
+        def on_clear_confirm_change(e: ft.ControlEvent) -> None:
+            is_ready = (clear_confirm_input.value or "").strip() == confirm_word
+            if clear_confirm_btn.disabled == is_ready:
+                clear_confirm_btn.disabled = not is_ready
+                clear_confirm_btn.update()
+
+        clear_confirm_input = ft.TextField(
+            hint_text=confirm_word,
+            on_change=on_clear_confirm_change,
+        )
+
+        async def on_confirm_clear_data(e: ft.ControlEvent) -> None:
+            if (clear_confirm_input.value or "").strip() != confirm_word:
+                logger.warning("Clear data rejected: confirmation word mismatch.")
+                return
+            self.page.pop_dialog()
+            ok = await self.connector.clear_all_data()
+            if ok:
+                snack = ft.SnackBar(
+                    content=ft.Text("Все данные очищены."),
+                    bgcolor=ft.Colors.GREEN_600,
+                    open=True,
+                )
+            else:
+                snack = ft.SnackBar(
+                    content=ft.Text("Не удалось очистить данные."),
+                    bgcolor=ft.Colors.ERROR,
+                    open=True,
+                )
+            self.page.overlay.append(snack)
+            self.page.update()
+
+        def on_cancel_clear_data(e: ft.ControlEvent) -> None:
+            self.page.pop_dialog()
+
+        clear_confirm_btn = ft.TextButton(
+            "Да",
+            on_click=on_confirm_clear_data,
+            disabled=True,
+            style=ft.ButtonStyle(color=ft.Colors.ERROR),
+        )
+
+        clear_dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Очистить все данные?"),
+            content=ft.Column(
+                [
+                    ft.Text(
+                        "Все машины, водители, аренды, платежи и сохранённые "
+                        "изображения будут удалены безвозвратно.\n"
+                        f'Для подтверждения введите "{confirm_word}" и нажмите «Да».'
+                    ),
+                    clear_confirm_input,
+                ],
+                tight=True,
+                spacing=12,
+            ),
+            actions=[
+                ft.TextButton(localization.cancel, on_click=on_cancel_clear_data),
+                clear_confirm_btn,
             ],
-            spacing=16,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+
+        def open_clear_data_dialog(e: ft.ControlEvent) -> None:
+            clear_confirm_input.value = ""
+            clear_confirm_btn.disabled = True
+            self.page.show_dialog(clear_dialog)
+
+        clear_data_btn = ft.Button(
+            "Очистить данные",
+            icon=ft.Icons.DELETE_FOREVER,
+            bgcolor=ft.Colors.ERROR,
+            color=ft.Colors.WHITE,
+            on_click=open_clear_data_dialog,
+        )
+
+        clear_data_card = ft.Container(
+            padding=16,
+            border_radius=14,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.all(1, ft.Colors.ERROR),
+            content=ft.Column(
+                spacing=12,
+                controls=[
+                    ft.Row(
+                        spacing=10,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.DELETE_FOREVER_OUTLINED,
+                                color=ft.Colors.ERROR,
+                                size=22,
+                            ),
+                            ft.Column(
+                                spacing=2,
+                                expand=True,
+                                controls=[
+                                    ft.Text(
+                                        "Очистка данных",
+                                        size=16,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=ft.Colors.ERROR,
+                                    ),
+                                    ft.Text(
+                                        "Удаляет всю базу данных и все загруженные фото/документы",
+                                        size=12,
+                                        color=ft.Colors.ON_SURFACE_VARIANT,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.END,
+                        controls=[clear_data_btn],
+                    ),
+                ],
+            ),
+        )
+
+        data_tab_content = ft.Container(
+            padding=16,
+            expand=True,
+            content=ft.Column(
+                [
+                    backup_card,
+                    clear_data_card,
+                ],
+                spacing=16,
+                scroll=ft.ScrollMode.AUTO,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+        )
+
+        tabs = ft.Tabs(
+            length=2,
+            expand=True,
+            content=ft.Column(
+                expand=True,
+                controls=[
+                    ft.TabBar(
+                        tabs=[
+                            ft.Tab(label="Общие", icon=ft.Icons.TUNE),
+                            ft.Tab(label="Данные", icon=ft.Icons.STORAGE),
+                        ]
+                    ),
+                    ft.TabBarView(
+                        expand=True,
+                        controls=[
+                            general_tab_content,
+                            data_tab_content,
+                        ],
+                    ),
+                ],
+            ),
         )
 
         return ft.View(
             route="/settings",
             appbar=title,
             navigation_bar=self.get_nav_bar(4),
-            scroll=ft.ScrollMode.AUTO,
-            controls=[
-                ft.Container(content=content, padding=16),
-            ],
+            data="custom_scroll",
+            controls=[tabs],
         )
