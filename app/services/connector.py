@@ -167,7 +167,7 @@ class Connector:
         form_data = {
             "comment": comment.strip(),
             "platform": platform.system(),
-            "app_version": "0.1v Alfa",
+            "app_version": "1.0.0",
         }
         files = {
             "file": ("app.log", log_bytes, "text/plain"),

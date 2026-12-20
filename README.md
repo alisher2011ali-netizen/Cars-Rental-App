@@ -73,7 +73,7 @@
 
 3. **Установите зависимости:**
    ```bash
-   pip install -r app/requirements.txt
+   pip install .
    ```
 
 4. **Запустите приложение:**
@@ -88,7 +88,7 @@
 
 ## 📦 Сборка APK для Android
 
-Параметры приложения и права Android заданы в [flet.toml](flet.toml). Для сборки `.apk` требуются установленные Flutter SDK и Android Command Line Tools:
+Параметры приложения и права Android заданы в [pyproject.toml](pyproject.toml). Для сборки `.apk` требуются установленные Flutter SDK и Android Command Line Tools:
 
 ```bash
 flet build apk app/main.py --include-packages app
@@ -107,10 +107,9 @@ flet build apk app/main.py --include-packages app
 ## 🧱 Структура проекта
 
 ```text
-├── flet.toml                         # Конфигурация сборки и метаданные приложения
+├── pyproject.toml                    # Конфигурация сборки и метаданные приложения
 └── app/
     ├── main.py                       # Точка входа, инициализация БД, логирования и темы
-    ├── requirements.txt              # Зависимости Python
     ├── extract_strings.py            # Скрипт извлечения строк локализации
     ├── assets/
     │   ├── fonts/

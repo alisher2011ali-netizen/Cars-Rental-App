@@ -279,7 +279,7 @@ class SettingsBuilder(Builder):
         )
 
         footer = ft.Text(
-            f"{localization.app_name} • v0.1 Alfa",
+            f"{localization.app_name} • v1.0.0",
             size=12,
             color=ft.Colors.ON_SURFACE_VARIANT,
             text_align=ft.TextAlign.CENTER,

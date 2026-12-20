@@ -1,0 +1,32 @@
+[project]
+name = "cars-rental-app"
+version = "1.0.0"
+description = "Кроссплатформенное приложение для учёта автопарка, водителей, аренд и финансов"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    { name = "Alisher Ergeshov" },
+]
+dependencies = [
+    "flet",
+    "sqlalchemy",
+    "pdfminer.six",
+    "Unidecode",
+    "pydantic",
+    "pillow",
+    "httpx",
+]
+
+[tool.flet]
+product = "Cars Rental App"
+
+[tool.flet.app]
+path = "app"
+
+[tool.flet.android]
+adaptive_icon_background = "#FFFFFF"
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.READ_EXTERNAL_STORAGE" = true
+"android.permission.READ_MEDIA_IMAGES" = true
