@@ -53,33 +53,26 @@ class CarBuilder(Builder):
                 fab=fab,
             )
 
-        cars_column = ft.Column(
-            spacing=10,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            alignment=ft.Alignment.CENTER,
-        )
-
-        for car in cars_list:
-            car_images = [img.path for img in car.images]
-            card = self.create_car_card(car, car_images)
-            cars_column.controls.append(card)
-
-        content = ft.Column(
-            [cars_column],
-            spacing=20,
-            horizontal_alignment=ft.Alignment.CENTER,
-        )
-
-        cars_content = ft.Container(
-            content=content,
-            padding=ft.Padding.symmetric(horizontal=0, vertical=10),
+        is_mobile = (self.page.width or 1024) < 768
+        cars_grid = ft.GridView(
             expand=True,
+            runs_count=2 if is_mobile else 4,
+            child_aspect_ratio=0.85 if is_mobile else 0.95,
+            spacing=10 if is_mobile else 14,
+            run_spacing=10 if is_mobile else 14,
+            padding=12 if is_mobile else 16,
+            controls=[
+                self.create_car_card(car, [img.path for img in car.images])
+                for car in cars_list
+            ],
         )
 
         return ft.View(
             route="/cars",
+            appbar=title,
             navigation_bar=self.get_nav_bar(1),
-            controls=[title, cars_content],
+            data="custom_scroll",
+            controls=[cars_grid],
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
         )
@@ -512,9 +505,7 @@ class CarBuilder(Builder):
                 with session_factory() as db:
                     db_car = db.get(Car, car.id)
                     if db_car is None:
-                        logger.warning(
-                            f"Car ID={car.id} not found while saving notes."
-                        )
+                        logger.warning(f"Car ID={car.id} not found while saving notes.")
                         return
                     db_car.notes = new_notes or None
                     db.commit()

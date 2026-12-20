@@ -100,7 +100,9 @@ class UIRouter:
                     case "/add_payment":
                         view = FinanceBuilder(self.page).build_add_payment_view()
                     case _:
-                        logger.warning(f"Unknown route '{e.route}', falling back to /rentals.")
+                        logger.warning(
+                            f"Unknown route '{e.route}', falling back to /rentals."
+                        )
                         is_root_route = True
                         view = RentalBuilder(self.page).build_rentals_view()
         except Exception as ex:
@@ -109,7 +111,8 @@ class UIRouter:
 
         try:
             view.route = e.route  # Обязательно сохраняем маршрут внутри самого View
-            view.scroll = ft.ScrollMode.AUTO
+            if view.data != "custom_scroll":
+                view.scroll = ft.ScrollMode.AUTO
 
             # Если перешли на вкладку нижнего меню — очищаем историю,
             # иначе — кладем новый экран поверх предыдущего в стек
@@ -120,7 +123,9 @@ class UIRouter:
             self.page.update()
             logger.info(f"Navigated to route '{e.route}'.")
         except Exception:
-            logger.exception(f"An error occurred while updating the page for route '{e.route}'.")
+            logger.exception(
+                f"An error occurred while updating the page for route '{e.route}'."
+            )
 
     def view_pop(self, e: ft.ViewPopEvent) -> None:
         """Handle Android system Back button / edge swipe."""

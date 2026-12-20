@@ -1,8 +1,17 @@
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta
 
 import flet as ft
-from core.models import Car, CarStatus, Payment, Rental, Tenant, session_factory
+from core.models import (
+    Car,
+    CarStatus,
+    Payment,
+    Rental,
+    RentalStatus,
+    Tenant,
+    session_factory,
+)
 from services.localization import localization
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
@@ -10,44 +19,43 @@ from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
 
-RENTAL_COLORS = [
-    "blue400",
-    "green400",
-    "amber400",
-    "purple400",
-    "cyan400",
-]
-
 
 class RentalBuilder(Builder):
     """Build UI views for RENTALS."""
 
     def build_rentals_view(self) -> ft.View:
-        """Build the rentals list view."""
+        """Build the rentals view with Gantt calendar (default), list mode, and desktop metrics."""
         with session_factory() as db:
-            stmt = select(Car).options(
+            cars_stmt = select(Car).options(
                 selectinload(Car.rentals).selectinload(Rental.tenant),
                 selectinload(Car.images),
             )
-            cars_list = db.scalars(stmt).all()
+            cars_list = db.scalars(cars_stmt).all()
+
+            rentals_stmt = (
+                select(Rental)
+                .options(selectinload(Rental.car), selectinload(Rental.tenant))
+                .order_by(Rental.start_date.desc())
+            )
+            rentals_list = db.scalars(rentals_stmt).all()
 
         fab = self.build_fab("/add_rental", localization.add_rental)
-        title = ft.AppBar(
-            leading=ft.Icon(
-                icon=ft.Icons.KEY,
-                size=40,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-            ),
-            title=ft.Text(
-                localization.rentals,
-                size=30,
-                weight=ft.FontWeight.BOLD,
-            ),
-        )
 
         if not cars_list:
+            empty_title = ft.AppBar(
+                leading=ft.Icon(
+                    icon=ft.Icons.KEY,
+                    size=40,
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                ),
+                title=ft.Text(
+                    localization.rentals,
+                    size=30,
+                    weight=ft.FontWeight.BOLD,
+                ),
+            )
             return self.build_not_data_view(
-                title=title,
+                title=empty_title,
                 icon=ft.Icon(
                     ft.Icons.KEY,
                     size=60,
@@ -57,23 +65,19 @@ class RentalBuilder(Builder):
                 text=localization.no_rentals_history,
                 button_text=localization.add_rental,
                 button_route="/add_rental",
-                route="/rental",
+                route="/rentals",
                 nav_bar_idx=0,
                 fab=fab,
             )
 
-        def on_empty_cell_click(car_id: int, start_day: date):
-            start_day = datetime.combine(start_day, time.min)
-            self.page.navigate(f"/add_rental/{car_id}/{start_day.isoformat()}")
+        is_mobile = (self.page.width or 1024) < 768
 
-        def open_rental_sheet(rental: Rental, on_edit_callback=None) -> None:
-            """Открывает всплывающую снизу панель с информацией об аренде.
+        def on_empty_cell_click(car_id: int, start_day: date) -> None:
+            start_dt = datetime.combine(start_day, time.min)
+            self.page.navigate(f"/add_rental/{car_id}/{start_dt.isoformat()}")
 
-            Args:
-                page: Текущая страница Flet.
-                rental: Объект модели Rental с загруженным водителем и машиной.
-                on_edit_callback: Функция перехода к полному редактированию аренды.
-            """
+        def open_rental_sheet(rental: Rental) -> None:
+            """Открывает всплывающую снизу панель с информацией об аренде."""
             tenant_name = rental.tenant.name if rental.tenant else "Не указан"
             tenant_phone = rental.tenant.phone_number if rental.tenant else "—"
             start_str = rental.start_date.strftime("%d.%m.%Y")
@@ -82,28 +86,27 @@ class RentalBuilder(Builder):
                 if rental.end_date
                 else "Открытая дата"
             )
+            _, status_label = self._rental_status_style(rental, date.today())
 
-            def close_sheet(e):
-                """Закрывает всплывающую панель."""
+            def close_sheet(e: ft.ControlEvent) -> None:
                 self.page.pop_dialog()
 
-            def handle_edit(e):
-                """Закрывает панель и открывает форму редактирования."""
+            def open_details(e: ft.ControlEvent) -> None:
                 self.page.pop_dialog()
-                # on_edit_callback(rental)
+                self.page.navigate(f"/rentals/{rental.id}")
 
             bottom_sheet = ft.BottomSheet(
                 content=ft.Container(
                     padding=20,
                     content=ft.Column(
-                        tight=True,  # Шторка подстроится ровно под высоту контента
+                        tight=True,
                         spacing=12,
                         controls=[
                             ft.Row(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
                                     ft.Text(
-                                        "Детали аренды",
+                                        f"Аренда #{rental.id} • {status_label}",
                                         size=18,
                                         weight=ft.FontWeight.BOLD,
                                     ),
@@ -126,11 +129,11 @@ class RentalBuilder(Builder):
                                 spacing=10,
                                 controls=[
                                     ft.Button(
-                                        "Редактировать",
-                                        icon=ft.Icons.EDIT,
+                                        localization.details,
+                                        icon=ft.Icons.OPEN_IN_NEW,
                                         style=ft.ButtonStyle(elevation=0.5),
                                         expand=True,
-                                        on_click=handle_edit,
+                                        on_click=open_details,
                                     ),
                                 ],
                             ),
@@ -140,17 +143,240 @@ class RentalBuilder(Builder):
             )
             self.page.show_dialog(bottom_sheet)
 
-        rentals_table = self.build_gantt_calendar(
+        calendar_widget, scroll_to_today = self.build_gantt_calendar(
             cars_list,
             on_empty_cell_click=on_empty_cell_click,
             on_rental_click=open_rental_sheet,
         )
+
+        if not is_mobile:
+            metrics_bar = self._build_rentals_metrics(
+                cars_list, rentals_list, date.today()
+            )
+            calendar_content = ft.Column(
+                [metrics_bar, calendar_widget],
+                spacing=10,
+                expand=True,
+            )
+        else:
+            calendar_content = calendar_widget
+
+        if rentals_list:
+            list_content = ft.Container(
+                padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                expand=True,
+                content=ft.Column(
+                    controls=[self.create_rental_card(r) for r in rentals_list],
+                    scroll=ft.ScrollMode.AUTO,
+                    spacing=10,
+                    expand=True,
+                ),
+            )
+        else:
+            list_content = ft.Container(
+                expand=True,
+                alignment=ft.Alignment.CENTER,
+                padding=32,
+                content=ft.Column(
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=12,
+                    controls=[
+                        ft.Icon(ft.Icons.KEY, size=54, color=ft.Colors.GREY_400),
+                        ft.Text(
+                            localization.no_added_rentals,
+                            size=16,
+                            color=ft.Colors.ON_SURFACE_VARIANT,
+                            text_align=ft.TextAlign.CENTER,
+                        ),
+                    ],
+                ),
+            )
+
+        body_container = ft.Container(content=calendar_content, expand=True)
+
+        today_button = (
+            ft.IconButton(
+                icon=ft.Icons.TODAY,
+                tooltip="Сегодня",
+                on_click=scroll_to_today,
+            )
+            if is_mobile
+            else ft.TextButton(
+                "Сегодня",
+                icon=ft.Icons.TODAY,
+                on_click=scroll_to_today,
+            )
+        )
+
+        def on_view_mode_change(e: ft.ControlEvent) -> None:
+            mode = next(iter(e.control.selected), "calendar")
+            is_calendar = mode == "calendar"
+            body_container.content = calendar_content if is_calendar else list_content
+            today_button.visible = is_calendar
+            self.page.update()
+
+        mode_toggle = ft.SegmentedButton(
+            selected=["calendar"],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            on_change=on_view_mode_change,
+            segments=[
+                ft.Segment(
+                    value="calendar",
+                    icon=ft.Icon(ft.Icons.CALENDAR_MONTH),
+                    label=None if is_mobile else ft.Text("Календарь"),
+                ),
+                ft.Segment(
+                    value="list",
+                    icon=ft.Icon(ft.Icons.VIEW_LIST),
+                    label=None if is_mobile else ft.Text("Список"),
+                ),
+            ],
+        )
+
+        title = ft.AppBar(
+            leading=ft.Icon(
+                icon=ft.Icons.KEY,
+                size=32,
+                color=ft.Colors.ON_SURFACE_VARIANT,
+            ),
+            title=ft.Text(
+                localization.rentals,
+                size=24 if is_mobile else 28,
+                weight=ft.FontWeight.BOLD,
+            ),
+            actions=[
+                today_button,
+                ft.Container(
+                    content=mode_toggle,
+                    padding=ft.Padding.only(right=8),
+                ),
+            ],
+        )
+
         return ft.View(
             route="/rentals",
+            appbar=title,
             navigation_bar=self.get_nav_bar(0),
-            controls=[title, rentals_table],
+            data="custom_scroll",
+            controls=[body_container],
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
+        )
+
+    @staticmethod
+    def _rental_status_style(rental: Rental, today: date) -> tuple[str, str]:
+        """Return (color, localized_label) for a rental bar based on its status."""
+        if rental.status == RentalStatus.cancelled:
+            return ft.Colors.RED_500, localization.cancelled
+        if rental.status == RentalStatus.completed:
+            return ft.Colors.BLUE_GREY_500, localization.completed
+        start_d = (
+            rental.start_date.date()
+            if isinstance(rental.start_date, datetime)
+            else rental.start_date
+        )
+        if start_d > today:
+            return ft.Colors.BLUE_500, localization.status_upcoming
+        return ft.Colors.GREEN_600, localization.active
+
+    def _build_rentals_metrics(
+        self, cars: list[Car], rentals: list[Rental], today: date
+    ) -> ft.Container:
+        """Build the desktop summary metrics row above the Gantt calendar."""
+        occupied_car_ids = {
+            r.car_id
+            for r in rentals
+            if r.status == RentalStatus.active
+            and r.start_date.date() <= today <= (r.end_date.date() if r.end_date else today)
+        }
+        free_cars = sum(
+            1
+            for c in cars
+            if c.status == CarStatus.available and c.id not in occupied_car_ids
+        )
+        pickups_today = sum(
+            1
+            for r in rentals
+            if r.status != RentalStatus.cancelled and r.start_date.date() == today
+        )
+        returns_today = sum(
+            1
+            for r in rentals
+            if r.status != RentalStatus.cancelled
+            and r.end_date is not None
+            and r.end_date.date() == today
+        )
+
+        def metric_card(
+            icon: str, label: str, value: int, color: str
+        ) -> ft.Container:
+            return ft.Container(
+                expand=True,
+                padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+                border_radius=12,
+                bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                content=ft.Row(
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Container(
+                            padding=8,
+                            border_radius=10,
+                            bgcolor=ft.Colors.with_opacity(0.12, color),
+                            content=ft.Icon(icon, size=20, color=color),
+                        ),
+                        ft.Column(
+                            spacing=1,
+                            expand=True,
+                            controls=[
+                                ft.Text(
+                                    str(value),
+                                    size=18,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=ft.Colors.ON_SURFACE,
+                                ),
+                                ft.Text(
+                                    label,
+                                    size=12,
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    max_lines=1,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            )
+
+        return ft.Container(
+            padding=ft.Padding.only(left=12, right=12, top=8),
+            content=ft.Row(
+                spacing=12,
+                controls=[
+                    metric_card(
+                        ft.Icons.DIRECTIONS_CAR_FILLED,
+                        "Свободно сегодня",
+                        free_cars,
+                        ft.Colors.GREEN_600,
+                    ),
+                    metric_card(
+                        ft.Icons.LOGIN,
+                        "Выдачи сегодня",
+                        pickups_today,
+                        ft.Colors.BLUE_500,
+                    ),
+                    metric_card(
+                        ft.Icons.LOGOUT,
+                        "Возвраты сегодня",
+                        returns_today,
+                        ft.Colors.ORANGE_600,
+                    ),
+                ],
+            ),
         )
 
     def build_gantt_calendar(
@@ -158,18 +384,12 @@ class RentalBuilder(Builder):
         cars: list[Car],
         on_empty_cell_click=None,
         on_rental_click=None,
-    ) -> ft.Row:
-        """Строит календарь-шахматку со сплошными плашками аренд и фиксированной левой колонкой.
-
-        Args:
-            cars: Список объектов машин с загруженными арендами и водителями.
-            on_rental_click: Колбэк при нажатии на плашку аренды (принимает объект rental).
-            on_empty_cell_click: Колбэк при нажатии на пустой день (принимает car и date).
+    ) -> tuple[ft.Row, Callable[[ft.ControlEvent | None], Awaitable[None]]]:
+        """Строит календарь-шахматку с фиксированными шапкой дат и колонкой авто.
 
         Returns:
-            Контейнер Row с фиксированной левой колонкой и скроллируемой сеткой.
+            Кортеж (контрол календаря, асинхронный колбэк прокрутки к сегодняшнему дню).
         """
-        # Жесткие константы размеров — залог ровного совпадения сетки и плашек
         calendar_dimensions = self.get_calendar_dimensions()
 
         DAY_WIDTH = calendar_dimensions["day_width"]
@@ -178,28 +398,61 @@ class RentalBuilder(Builder):
         LEFT_COL_WIDTH = calendar_dimensions["left_col_width"]
         TITLE_SIZE = calendar_dimensions["title_size"]
         SUBTITLE_SIZE = calendar_dimensions["subtitle_size"]
+        BAR_PADDING_V = calendar_dimensions["bar_padding_v"]
 
         anchor_date = date.today()
         days = [anchor_date + timedelta(days=i) for i in range(-15, 45)]
         window_start = days[0]
         window_end = days[-1]
         total_grid_width = len(days) * DAY_WIDTH
+        today_idx = (anchor_date - window_start).days
 
-        # --- 1. ЛЕВАЯ ФИКСИРОВАННАЯ КОЛОНКА (МАШИНЫ) ---
-        left_column_controls = [
-            # Заголовок левой колонки
-            ft.Container(
-                content=ft.Text("Автомобиль", weight=ft.FontWeight.BOLD, size=13),
-                width=LEFT_COL_WIDTH,
-                height=HEADER_HEIGHT,
-                padding=ft.Padding.only(left=12),
-                alignment=ft.Alignment.CENTER_LEFT,
-                border=ft.Border.only(
-                    bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
-                    right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
-                ),
+        # --- 1. УГЛОВОЙ ЗАГОЛОВОК И ШАПКА ДАТ ---
+        corner_cell = ft.Container(
+            content=ft.Text("Автомобиль", weight=ft.FontWeight.BOLD, size=13),
+            width=LEFT_COL_WIDTH,
+            height=HEADER_HEIGHT,
+            padding=ft.Padding.only(left=12),
+            alignment=ft.Alignment.CENTER_LEFT,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.only(
+                bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+            ),
+        )
+
+        date_headers = []
+        for day in days:
+            is_today = day == anchor_date
+            date_headers.append(
+                ft.Container(
+                    content=ft.Text(
+                        day.strftime("%d.%m"),
+                        size=12,
+                        color=ft.Colors.WHITE if is_today else None,
+                        weight=ft.FontWeight.BOLD if is_today else ft.FontWeight.W_500,
+                    ),
+                    width=DAY_WIDTH,
+                    height=HEADER_HEIGHT,
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=ft.Colors.BLUE_400 if is_today else ft.Colors.SURFACE_CONTAINER_LOW,
+                    border=ft.Border.only(
+                        bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                        right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
+                    ),
+                )
             )
-        ]
+
+        date_header_stack = ft.Row(
+            controls=date_headers,
+            spacing=0,
+            width=total_grid_width,
+            height=HEADER_HEIGHT,
+        )
+
+        # --- 2. ЛЕВАЯ КОЛОНКА АВТОМОБИЛЕЙ И ПРАВАЯ СЕТКА ---
+        left_column_controls = []
+        right_rows = []
 
         for car in cars:
             left_column_controls.append(
@@ -207,7 +460,7 @@ class RentalBuilder(Builder):
                     content=ft.Column(
                         [
                             ft.Text(
-                                f"{car.plate_number} {car.region_code}",
+                                f"{car.plate_number or '—'} {car.region_code or ''}".strip(),
                                 weight=ft.FontWeight.BOLD,
                                 size=TITLE_SIZE,
                             ),
@@ -232,43 +485,11 @@ class RentalBuilder(Builder):
                 )
             )
 
-        left_panel = ft.Column(
-            controls=left_column_controls, spacing=0, margin=ft.Margin.only(left=0)
-        )
-
-        # --- 2. ПРАВАЯ СКРОЛЛИРУЕМАЯ СЕТКА (ДАТЫ И ПЛАШКИ) ---
-        # Шапка с датами
-        date_headers = []
-        for day in days:
-            is_today = day == anchor_date
-            date_headers.append(
-                ft.Container(
-                    content=ft.Text(
-                        day.strftime("%d.%m"),
-                        size=12,
-                        color=ft.Colors.WHITE if is_today else None,
-                        weight=ft.FontWeight.BOLD if is_today else ft.FontWeight.W_500,
-                    ),
-                    width=DAY_WIDTH,
-                    height=HEADER_HEIGHT,
-                    alignment=ft.Alignment.CENTER,
-                    bgcolor=ft.Colors.BLUE_400 if is_today else None,
-                    border=ft.Border.only(
-                        bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
-                        right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
-                    ),
-                )
-            )
-
-        right_rows = [ft.Row(controls=date_headers, spacing=0)]
-
-        # Строки машин со сплошными плашками
-        for car in cars:
-            # Нижний слой: пустые ячейки сетки
             bg_cells = []
             for day in days:
                 is_occupied = any(
-                    rental.start_date.date()
+                    rental.status != RentalStatus.cancelled
+                    and rental.start_date.date()
                     <= day
                     <= (rental.end_date.date() if rental.end_date else anchor_date)
                     for rental in car.rentals
@@ -279,7 +500,7 @@ class RentalBuilder(Builder):
                     ft.Container(
                         width=DAY_WIDTH,
                         height=ROW_HEIGHT,
-                        bgcolor=ft.Colors.with_opacity(0.3, ft.Colors.BLUE_400)
+                        bgcolor=ft.Colors.with_opacity(0.25, ft.Colors.BLUE_400)
                         if is_today
                         else None,
                         border=ft.Border.only(
@@ -296,16 +517,13 @@ class RentalBuilder(Builder):
 
             stack_layers = [ft.Row(controls=bg_cells, spacing=0)]
 
-            # Верхний слой: сплошные плашки аренд
             for rental in car.rentals:
                 r_start = rental.start_date.date()
                 r_end = rental.end_date.date() if rental.end_date else anchor_date
 
-                # Пропускаем аренды, которые полностью за пределами окна календаря
                 if r_end < window_start or r_start > window_end:
                     continue
 
-                # Обрезаем края плашки по границам видимого окна
                 visible_start = max(r_start, window_start)
                 visible_end = min(r_end, window_end)
 
@@ -313,12 +531,9 @@ class RentalBuilder(Builder):
                 duration_days = (visible_end - visible_start).days + 1
 
                 tenant_name = rental.tenant.name if rental.tenant else "Без водителя"
-                if not rental.color:
-                    with session_factory() as db:
-                        rental.color = RENTAL_COLORS[rental.id % len(RENTAL_COLORS)]
-                        db.commit()
-
-                bar_color = rental.color
+                bar_color, status_label = self._rental_status_style(
+                    rental, anchor_date
+                )
 
                 rental_bar = ft.Container(
                     content=ft.Text(
@@ -329,16 +544,15 @@ class RentalBuilder(Builder):
                         max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS,
                     ),
-                    # Отступ сверху/снизу по 6px (высота плашки 40px при строке 52px)
                     left=offset_days * DAY_WIDTH + 2,
-                    top=6,
+                    top=BAR_PADDING_V,
                     width=duration_days * DAY_WIDTH - 4,
-                    height=ROW_HEIGHT - 12,
+                    height=ROW_HEIGHT - BAR_PADDING_V * 2,
                     bgcolor=bar_color,
                     border_radius=8,
                     padding=ft.Padding.symmetric(horizontal=8),
                     alignment=ft.Alignment.CENTER_LEFT,
-                    tooltip=f"{tenant_name} ({r_start.strftime('%d.%m')} — {r_end.strftime('%d.%m')})",
+                    tooltip=f"{tenant_name} • {status_label} ({r_start.strftime('%d.%m')} — {r_end.strftime('%d.%m')})",
                     on_click=lambda e, r=rental: on_rental_click(r),
                 )
                 stack_layers.append(rental_bar)
@@ -351,23 +565,79 @@ class RentalBuilder(Builder):
                 )
             )
 
-        # Оборачиваем правую сетку в горизонтальный скролл
-        scrollable_grid = ft.Row(
-            controls=[ft.Column(controls=right_rows, spacing=0)],
+        # Вертикальный скролл авто + строк таблицы (с коалесценцией синхронизации)
+        left_cars_scroll = ft.Column(
+            controls=left_column_controls,
+            spacing=0,
+            scroll=ft.ScrollMode.HIDDEN,
+            expand=True,
+        )
+
+        v_sync: dict[str, float | bool | None] = {"target": None, "in_flight": False}
+
+        async def sync_left_cars(e: ft.OnScrollEvent) -> None:
+            v_sync["target"] = e.pixels
+            if v_sync["in_flight"]:
+                return
+            v_sync["in_flight"] = True
+            try:
+                while v_sync["target"] is not None:
+                    offset = v_sync["target"]
+                    v_sync["target"] = None
+                    await left_cars_scroll.scroll_to(offset=offset, duration=0)
+            finally:
+                v_sync["in_flight"] = False
+
+        right_rows_vertical_scroll = ft.Column(
+            controls=right_rows,
+            spacing=0,
+            scroll=ft.ScrollMode.AUTO,
+            scroll_interval=32,
+            on_scroll=sync_left_cars,
+            expand=True,
+        )
+
+        # Шапка дат и строки таблицы находятся в ОДНОМ горизонтальном скролле,
+        # поэтому столбцы дат никогда не разъезжаются со строками
+        right_horizontal_scroll = ft.Row(
+            controls=[
+                ft.Column(
+                    width=total_grid_width,
+                    spacing=0,
+                    controls=[date_header_stack, right_rows_vertical_scroll],
+                )
+            ],
             scroll=ft.ScrollMode.AUTO,
             expand=True,
         )
 
-        # Общий вертикальный скролл для синхронной прокрутки машин и сетки вниз
-        return ft.Row(
-            controls=[left_panel, scrollable_grid],
+        left_panel = ft.Column(
+            width=LEFT_COL_WIDTH,
             spacing=0,
-            vertical_alignment=ft.CrossAxisAlignment.START,
+            controls=[corner_cell, left_cars_scroll],
         )
+
+        right_panel = ft.Container(
+            expand=True,
+            content=self.wrap_horizontal_scroll(
+                right_horizontal_scroll, handle_vertical_wheel=False
+            ),
+        )
+
+        async def scroll_to_today(e: ft.ControlEvent | None = None) -> None:
+            target = max(0.0, (today_idx - 2) * DAY_WIDTH)
+            await right_horizontal_scroll.scroll_to(offset=target, duration=300)
+
+        calendar_widget = ft.Row(
+            controls=[left_panel, right_panel],
+            spacing=0,
+            expand=True,
+        )
+        return calendar_widget, scroll_to_today
 
     def get_calendar_dimensions(self) -> dict[str, int]:
         """Возвращает размеры сетки календаря в зависимости от ширины экрана."""
-        is_mobile = self.page.width < 768
+        is_mobile = (self.page.width or 1024) < 768
 
         if is_mobile:
             return {

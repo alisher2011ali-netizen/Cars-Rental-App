@@ -84,9 +84,10 @@ class Builder:
     def create_car_card(
         self, car: Car, car_images: list[str] | None = None
     ) -> ft.Container:
-        """Create a vehicle card."""
+        """Create a compact vehicle tile card for grid display."""
         car_images = car_images or []
         self.current_image_indices[car.id] = 0
+        is_mobile = (self.page.width or 1024) < 768
 
         async def go_to_details(e: ft.ControlEvent) -> None:
             await self.page.push_route(f"/cars/{car.id}")
@@ -95,21 +96,21 @@ class Builder:
             content=ft.Row(
                 [
                     ft.Text(
-                        car.plate_number.upper(),
-                        size=14,
+                        (car.plate_number or "—").upper(),
+                        size=11 if is_mobile else 13,
                         weight=ft.FontWeight.BOLD,
                         color=ft.Colors.BLACK,
                     ),
                     ft.Container(
                         width=1,
-                        height=16,
+                        height=12 if is_mobile else 14,
                         bgcolor=ft.Colors.BLACK_54,
                     ),
                     ft.Column(
                         [
                             ft.Text(
-                                car.region_code,
-                                size=10,
+                                car.region_code or "",
+                                size=9 if is_mobile else 10,
                                 weight=ft.FontWeight.BOLD,
                                 color=ft.Colors.BLACK,
                             ),
@@ -120,18 +121,21 @@ class Builder:
                 ],
                 alignment=ft.MainAxisAlignment.CENTER,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=6,
+                spacing=4 if is_mobile else 6,
             ),
             bgcolor=ft.Colors.WHITE,
             border=ft.Border.all(1.5, ft.Colors.BLACK_87),
             border_radius=4,
-            padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+            padding=ft.Padding.symmetric(
+                horizontal=5 if is_mobile else 7,
+                vertical=1 if is_mobile else 2,
+            ),
         )
 
         if car_images:
             indicator = ft.Text(
                 f"1/{len(car_images)}",
-                size=12,
+                size=11 if is_mobile else 12,
                 weight=ft.FontWeight.BOLD,
                 color=ft.Colors.ON_SURFACE_VARIANT,
             )
@@ -141,7 +145,7 @@ class Builder:
                     src=car_images[0],
                     fit=ft.BoxFit.COVER,
                 ),
-                aspect_ratio=4 / 3,
+                expand=True,
                 border_radius=8,
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             )
@@ -155,6 +159,7 @@ class Builder:
                     car.id, car_images, image_container, indicator
                 ),
                 on_tap=go_to_details,
+                expand=True,
             )
 
         else:
@@ -163,21 +168,22 @@ class Builder:
                     [
                         ft.Icon(
                             ft.Icons.DIRECTIONS_CAR,
-                            size=48,
+                            size=36 if is_mobile else 44,
                             color=ft.Colors.ON_SURFACE_VARIANT,
                         ),
                         ft.Text(
                             localization.no_images,
-                            size=14,
+                            size=12 if is_mobile else 13,
                             weight=ft.FontWeight.BOLD,
                             color=ft.Colors.ON_SURFACE_VARIANT,
+                            text_align=ft.TextAlign.CENTER,
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.CENTER,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=6,
+                    spacing=4,
                 ),
-                aspect_ratio=4 / 3,
+                expand=True,
                 bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                 alignment=ft.Alignment.CENTER,
                 border_radius=8,
@@ -185,8 +191,12 @@ class Builder:
             image_with_swipe = ft.GestureDetector(
                 content=image_container,
                 on_tap=go_to_details,
+                expand=True,
             )
-            indicator = ft.Text()
+            indicator = ft.Text(
+                "",
+                size=11 if is_mobile else 12,
+            )
 
         return ft.Container(
             content=ft.Column(
@@ -195,9 +205,10 @@ class Builder:
                         [
                             ft.Text(
                                 car.name,
-                                size=18,
+                                size=14 if is_mobile else 16,
                                 weight=ft.FontWeight.BOLD,
                                 color=ft.Colors.ON_SURFACE,
+                                max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS,
                                 expand=True,
                             ),
@@ -205,6 +216,7 @@ class Builder:
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=6,
                     ),
                     image_with_swipe,
                     ft.Row(
@@ -212,10 +224,10 @@ class Builder:
                         alignment=ft.MainAxisAlignment.CENTER,
                     ),
                 ],
-                spacing=8,
+                spacing=6 if is_mobile else 8,
+                expand=True,
             ),
-            margin=ft.Margin.symmetric(horizontal=5, vertical=6),
-            padding=12,
+            padding=10 if is_mobile else 12,
             border_radius=12,
             bgcolor=ft.Colors.SURFACE_CONTAINER,
             on_click=go_to_details,
@@ -269,6 +281,7 @@ class Builder:
         threshold: float = 40.0,
         on_tap: Callable[[ft.ControlEvent], None] | None = None,
         enable_wheel: bool = False,
+        expand: bool = False,
     ) -> ft.GestureDetector:
         """Wrap a control with horizontal drag-to-swipe and optional mouse-wheel navigation."""
         drag_state = {"accumulated_delta": 0.0, "swiped": False}
@@ -306,44 +319,50 @@ class Builder:
             on_horizontal_drag_update=on_horizontal_drag_update,
             on_horizontal_drag_end=on_horizontal_drag_end,
             on_scroll=on_scroll if enable_wheel else None,
+            expand=expand,
         )
 
-    def wrap_horizontal_scroll(self, row: ft.Row) -> ft.GestureDetector:
-        """Enable mouse-wheel and mouse-drag horizontal scrolling for a scrollable Row on desktop."""
-        scroll_state: dict[str, float | None] = {"pixels": 0.0, "max": None}
-        drag_acc = [0.0]
+    def wrap_horizontal_scroll(
+        self,
+        row: ft.Row,
+        *,
+        handle_vertical_wheel: bool = True,
+    ) -> ft.GestureDetector:
+        """Enable coalesced mouse-wheel and mouse-drag horizontal scrolling for a Row on desktop."""
+        pending_delta = [0.0]
+        is_scrolling = [False]
 
-        def on_row_scroll(e: ft.OnScrollEvent) -> None:
-            scroll_state["pixels"] = e.pixels
-            scroll_state["max"] = e.max_scroll_extent
-
-        row.on_scroll = on_row_scroll
-
-        async def scroll_by(delta: float, duration: int) -> None:
-            if not delta:
+        async def flush_scroll(duration: int = 0) -> None:
+            if is_scrolling[0]:
                 return
-            max_extent = scroll_state["max"]
-            if max_extent is not None:
-                target = max(0.0, min(max_extent, (scroll_state["pixels"] or 0.0) + delta))
-                scroll_state["pixels"] = target
-                await row.scroll_to(offset=target, duration=duration)
-            else:
-                await row.scroll_to(delta=delta, duration=duration)
+            is_scrolling[0] = True
+            try:
+                while abs(pending_delta[0]) >= 1.0:
+                    step = pending_delta[0]
+                    pending_delta[0] = 0.0
+                    await row.scroll_to(delta=step, duration=duration)
+            except Exception:
+                logger.exception("Failed to scroll horizontal row.")
+            finally:
+                is_scrolling[0] = False
 
         async def on_wheel_scroll(e: ft.ScrollEvent) -> None:
-            delta = e.scroll_delta.x or e.scroll_delta.y
+            delta = (
+                (e.scroll_delta.x or e.scroll_delta.y)
+                if handle_vertical_wheel
+                else e.scroll_delta.x
+            )
             if delta:
-                await scroll_by(delta, duration=50)
+                pending_delta[0] += delta
+                await flush_scroll(duration=40)
 
         def on_horizontal_drag_start(e: ft.DragStartEvent) -> None:
-            drag_acc[0] = 0.0
+            pending_delta[0] = 0.0
 
         async def on_horizontal_drag_update(e: ft.DragUpdateEvent) -> None:
-            drag_acc[0] += e.primary_delta or 0.0
-            if abs(drag_acc[0]) >= 10.0:
-                step = -drag_acc[0]
-                drag_acc[0] = 0.0
-                await scroll_by(step, duration=0)
+            if e.primary_delta:
+                pending_delta[0] -= e.primary_delta
+                await flush_scroll(duration=0)
 
         return ft.GestureDetector(
             content=row,
@@ -1001,10 +1020,15 @@ class Builder:
         end_str = (
             rental.end_date.strftime("%d.%m.%Y")
             if isinstance(rental.end_date, datetime)
-            else str(rental.end_date)
+            else (str(rental.end_date) if rental.end_date else "—")
         )
+        car_name = rental.car.name if rental.car else "—"
+        car_plate = rental.car.plate_number if rental.car else ""
+        tenant_name = rental.tenant.name if rental.tenant else "—"
+        tenant_phone = rental.tenant.phone_number if rental.tenant else "—"
 
         return ft.Container(
+            on_click=lambda _, r_id=rental.id: self.page.navigate(f"/rentals/{r_id}"),
             content=ft.Column(
                 [
                     # Status badge
@@ -1031,13 +1055,13 @@ class Builder:
                             ft.Column(
                                 [
                                     ft.Text(
-                                        rental.car.name,
+                                        car_name,
                                         size=16,
                                         weight=ft.FontWeight.BOLD,
                                         color=ft.Colors.ON_SURFACE,
                                     ),
                                     ft.Text(
-                                        f"{localization.plate_number} {rental.car.plate_number}",
+                                        f"{localization.plate_number} {car_plate}",
                                         size=13,
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
@@ -1060,13 +1084,13 @@ class Builder:
                             ft.Column(
                                 [
                                     ft.Text(
-                                        rental.tenant.name,
+                                        tenant_name,
                                         size=16,
                                         weight=ft.FontWeight.BOLD,
                                         color=ft.Colors.ON_SURFACE,
                                     ),
                                     ft.Text(
-                                        rental.tenant.phone_number,
+                                        tenant_phone,
                                         size=13,
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
