@@ -14,7 +14,7 @@ from core.models import (
     session_factory,
 )
 from services.localization import localization
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 from ui.builders.base import Builder
 
@@ -24,15 +24,43 @@ logger = logging.getLogger(__name__)
 class TenantBuilder(Builder):
     """Build UI views and controls for tenant directory browsing and creation."""
 
+    @staticmethod
+    def filter_tenants(
+        tenants: list[Tenant],
+        *,
+        search_query: str = "",
+        status_filter: str = "active",
+    ) -> list[Tenant]:
+        """Filter tenants by archive/debt filter and search query (name/phone)."""
+        q = search_query.strip().lower()
+        result: list[Tenant] = []
+        for t in tenants:
+            if status_filter == "active":
+                if t.is_archived:
+                    continue
+            elif status_filter == "debt":
+                if t.is_archived or (t.debt_sum or 0) <= 0:
+                    continue
+            elif status_filter == "archived":
+                if not t.is_archived:
+                    continue
+
+            if q:
+                blob = f"{t.name} {t.phone_number}".lower()
+                if q not in blob:
+                    continue
+            result.append(t)
+        return result
+
     def build_tenants_view(self) -> ft.View:
-        """Build the tenants list view."""
+        """Build the tenants list view with lightweight search and status filter."""
         with session_factory() as db:
             stmt = (
                 select(Tenant)
-                .where(Tenant.is_archived.is_(False))
                 .options(selectinload(Tenant.avatar))
+                .order_by(Tenant.name.asc())
             )
-            tenants_list = db.scalars(stmt).all()
+            tenants_list = list(db.scalars(stmt).all())
 
         fab = self.build_fab("/add_tenant", localization.add_tenant)
         title = ft.AppBar(
@@ -65,19 +93,103 @@ class TenantBuilder(Builder):
                 fab=fab,
             )
 
+        tenant_state: dict[str, str] = {"search": "", "status": "active"}
+
         tenants_content = ft.Column(
             controls=[],
+            spacing=8,
+            scroll=ft.ScrollMode.AUTO,
             expand=True,
         )
 
-        for tenant in tenants_list:
-            tenant_card = self.create_tenant_card(tenant)
-            tenants_content.controls.append(tenant_card)
+        def render_tenants() -> None:
+            filtered = self.filter_tenants(
+                tenants_list,
+                search_query=tenant_state["search"],
+                status_filter=tenant_state["status"],
+            )
+            tenants_content.controls.clear()
+            if filtered:
+                for tenant in filtered:
+                    tenants_content.controls.append(self.create_tenant_card(tenant))
+            else:
+                tenants_content.controls.append(
+                    ft.Container(
+                        expand=True,
+                        alignment=ft.Alignment.CENTER,
+                        padding=32,
+                        content=ft.Column(
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=10,
+                            controls=[
+                                ft.Icon(
+                                    ft.Icons.PERSON_SEARCH,
+                                    size=52,
+                                    color=ft.Colors.GREY_400,
+                                ),
+                                ft.Text(
+                                    "По заданным фильтрам водителей не найдено",
+                                    size=16,
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                            ],
+                        ),
+                    )
+                )
+
+        def on_search_change(e: ft.ControlEvent) -> None:
+            tenant_state["search"] = e.control.value or ""
+            render_tenants()
+            self.page.update()
+
+        def on_status_change(e: ft.ControlEvent) -> None:
+            tenant_state["status"] = next(iter(e.control.selected), "active")
+            render_tenants()
+            self.page.update()
+
+        search_field = ft.TextField(
+            hint_text="Поиск по имени или телефону...",
+            prefix_icon=ft.Icons.SEARCH,
+            dense=True,
+            on_change=on_search_change,
+        )
+        status_filter = ft.SegmentedButton(
+            selected=["active"],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            on_change=on_status_change,
+            segments=[
+                ft.Segment(value="active", label=ft.Text("Активные")),
+                ft.Segment(value="debt", label=ft.Text("С долгом")),
+                ft.Segment(value="archived", label=ft.Text("Архив")),
+            ],
+        )
+
+        render_tenants()
 
         return ft.View(
             route="/tenants",
+            appbar=title,
             navigation_bar=self.get_nav_bar(2),
-            controls=[title, ft.Container(content=tenants_content)],
+            data="custom_scroll",
+            controls=[
+                ft.Container(
+                    expand=True,
+                    padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                    content=ft.Column(
+                        spacing=10,
+                        expand=True,
+                        controls=[
+                            search_field,
+                            status_filter,
+                            tenants_content,
+                        ],
+                    ),
+                )
+            ],
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
         )
@@ -298,10 +410,17 @@ class TenantBuilder(Builder):
         )
 
         # --- 4. Ссылка на активную аренду ---
+        now = datetime.now()
         active_rental = None
         if hasattr(tenant, "rentals") and tenant.rentals:
             active_rental = next(
-                (r for r in tenant.rentals if r.status.value == "active"),
+                (
+                    r
+                    for r in reversed(tenant.rentals)
+                    if r.status == RentalStatus.active
+                    and r.start_date <= now
+                    and (r.end_date is None or r.end_date >= now)
+                ),
                 None,
             )
 
@@ -325,9 +444,58 @@ class TenantBuilder(Builder):
             icon_color=ft.Colors.RED_500,
         )
 
-        # --- 5. Диалог и кнопка удаления / архивации водителя ---
+        is_tenant_archived = bool(tenant.is_archived)
+
+        # --- 5. Диалог и кнопка удаления / архивации / разархивации водителя ---
         def open_tenant_remove_dialog(e: ft.ControlEvent) -> None:
-            """Проверяет историю аренд водителя и открывает удаление либо архивацию."""
+            """Проверяет историю аренд водителя и открывает удаление, архивацию либо разархивацию."""
+            if is_tenant_archived:
+                def close_unarchive_dialog(ev: ft.ControlEvent) -> None:
+                    unarchive_dialog.open = False
+                    self.page.update()
+
+                async def confirm_unarchive(ev: ft.ControlEvent) -> None:
+                    unarchive_dialog.open = False
+                    try:
+                        with session_factory() as db:
+                            db_tenant = db.get(Tenant, tenant.id)
+                            if db_tenant:
+                                db_tenant.is_archived = False
+                                db.commit()
+                                logger.info(f"Tenant ID={tenant.id} unarchived.")
+                            else:
+                                logger.warning(
+                                    f"Tenant ID={tenant.id} not found during unarchiving."
+                                )
+                        self.page.update()
+                        await self.page.push_route("/tenants")
+                    except Exception:
+                        logger.exception(
+                            f"Failed to unarchive tenant ID={tenant.id}."
+                        )
+
+                unarchive_dialog = ft.AlertDialog(
+                    title=ft.Text("Разархивировать водителя?"),
+                    content=ft.Text(
+                        f"{tenant.name} вернётся в общий список активных водителей."
+                    ),
+                    actions=[
+                        ft.TextButton(
+                            localization.back, on_click=close_unarchive_dialog
+                        ),
+                        ft.TextButton(
+                            "Разархивировать",
+                            on_click=confirm_unarchive,
+                            style=ft.ButtonStyle(color=ft.Colors.GREEN_600),
+                        ),
+                    ],
+                )
+                if unarchive_dialog not in self.page.overlay:
+                    self.page.overlay.append(unarchive_dialog)
+                unarchive_dialog.open = True
+                self.page.update()
+                return
+
             with session_factory() as db:
                 rentals_count = (
                     db.scalar(
@@ -340,12 +508,17 @@ class TenantBuilder(Builder):
 
                 has_active_rentals = False
                 if rentals_count > 0:
+                    now_dt = datetime.now()
                     active_id = db.scalar(
                         select(Rental.id)
                         .where(
                             and_(
                                 Rental.tenant_id == tenant.id,
                                 Rental.status == RentalStatus.active,
+                                or_(
+                                    Rental.end_date >= now_dt,
+                                    Rental.end_date.is_(None),
+                                ),
                             )
                         )
                         .limit(1)
@@ -457,10 +630,23 @@ class TenantBuilder(Builder):
             self.page.update()
 
         has_rentals = bool(tenant.rentals)
+        if is_tenant_archived:
+            tenant_action_icon = ft.Icons.UNARCHIVE_OUTLINED
+            tenant_action_color = ft.Colors.GREEN_600
+            tenant_action_tooltip = "Разархивировать"
+        elif has_rentals:
+            tenant_action_icon = ft.Icons.ARCHIVE_OUTLINED
+            tenant_action_color = ft.Colors.ORANGE_600
+            tenant_action_tooltip = "Перенести в архив"
+        else:
+            tenant_action_icon = ft.Icons.DELETE_OUTLINE
+            tenant_action_color = ft.Colors.ERROR
+            tenant_action_tooltip = "Удалить водителя"
+
         remove_tenant_button = ft.IconButton(
-            icon=ft.Icons.ARCHIVE_OUTLINED if has_rentals else ft.Icons.DELETE_OUTLINE,
-            icon_color=ft.Colors.ORANGE_600 if has_rentals else ft.Colors.ERROR,
-            tooltip="Перенести в архив" if has_rentals else "Удалить водителя",
+            icon=tenant_action_icon,
+            icon_color=tenant_action_color,
+            tooltip=tenant_action_tooltip,
             on_click=open_tenant_remove_dialog,
             alignment=ft.Alignment.CENTER_RIGHT,
         )

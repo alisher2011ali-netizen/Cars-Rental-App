@@ -24,11 +24,46 @@ logger = logging.getLogger(__name__)
 class CarBuilder(Builder):
     """Build UI views for CARS."""
 
+    @staticmethod
+    def filter_cars(
+        cars: list[Car],
+        *,
+        search_query: str = "",
+        status_filter: str = "active",
+    ) -> list[Car]:
+        """Filter cars by search text (name/plate) and effective status."""
+        q = search_query.strip().lower()
+        result: list[Car] = []
+        for car in cars:
+            eff_status = car.actual_status
+            if status_filter == "active":
+                if eff_status == CarStatus.archived:
+                    continue
+            elif status_filter == "available":
+                if eff_status != CarStatus.available:
+                    continue
+            elif status_filter == "rented":
+                if eff_status != CarStatus.rented:
+                    continue
+            elif status_filter == "archived" and eff_status != CarStatus.archived:
+                continue
+
+            if q:
+                blob = f"{car.name} {car.plate_number or ''}".lower()
+                if q not in blob:
+                    continue
+            result.append(car)
+        return result
+
     def build_cars_view(self) -> ft.View:
-        """Build the cars list view."""
+        """Build the cars list view with lightweight search and status filter."""
         with session_factory() as db:
-            stmt = select(Car).options(selectinload(Car.images))
-            cars_list = db.scalars(stmt).unique().all()
+            stmt = (
+                select(Car)
+                .options(selectinload(Car.images), selectinload(Car.rentals))
+                .order_by(Car.name.asc())
+            )
+            cars_list = list(db.scalars(stmt).unique().all())
 
         fab = self.build_fab("/add_car", localization.add_car)
         title = ft.AppBar(
@@ -62,6 +97,8 @@ class CarBuilder(Builder):
             )
 
         is_mobile = (self.page.width or 1024) < 768
+        car_state: dict[str, str] = {"search": "", "status": "active"}
+
         cars_grid = ft.GridView(
             expand=True,
             runs_count=2 if is_mobile else 4,
@@ -69,10 +106,96 @@ class CarBuilder(Builder):
             spacing=10 if is_mobile else 14,
             run_spacing=10 if is_mobile else 14,
             padding=12 if is_mobile else 16,
-            controls=[
-                self.create_car_card(car, [img.path for img in car.images])
-                for car in cars_list
+            controls=[],
+        )
+        empty_filter_box = ft.Container(
+            visible=False,
+            expand=True,
+            alignment=ft.Alignment.CENTER,
+            padding=32,
+            content=ft.Column(
+                alignment=ft.MainAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=10,
+                controls=[
+                    ft.Icon(
+                        ft.Icons.DIRECTIONS_CAR,
+                        size=52,
+                        color=ft.Colors.GREY_400,
+                    ),
+                    ft.Text(
+                        "По заданным фильтрам машин не найдено",
+                        size=16,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                ],
+            ),
+        )
+
+        def render_cars() -> None:
+            filtered = self.filter_cars(
+                cars_list,
+                search_query=car_state["search"],
+                status_filter=car_state["status"],
+            )
+            cars_grid.controls.clear()
+            for car in filtered:
+                cars_grid.controls.append(
+                    self.create_car_card(car, [img.path for img in car.images])
+                )
+            has_items = bool(filtered)
+            cars_grid.visible = has_items
+            empty_filter_box.visible = not has_items
+
+        def on_search_change(e: ft.ControlEvent) -> None:
+            car_state["search"] = e.control.value or ""
+            render_cars()
+            self.page.update()
+
+        def on_status_change(e: ft.ControlEvent) -> None:
+            car_state["status"] = next(iter(e.control.selected), "active")
+            render_cars()
+            self.page.update()
+
+        search_field = ft.TextField(
+            hint_text="Поиск по названию или госномеру...",
+            prefix_icon=ft.Icons.SEARCH,
+            dense=True,
+            on_change=on_search_change,
+        )
+        status_filter = ft.SegmentedButton(
+            selected=["active"],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            on_change=on_status_change,
+            segments=[
+                ft.Segment(
+                    value="active",
+                    label=ft.Text("Актив." if is_mobile else "Активные"),
+                ),
+                ft.Segment(
+                    value="available",
+                    label=ft.Text("Своб." if is_mobile else "Свободные"),
+                ),
+                ft.Segment(value="rented", label=ft.Text("В аренде")),
+                ft.Segment(value="archived", label=ft.Text("Архив")),
             ],
+        )
+
+        render_cars()
+
+        filter_header = ft.Container(
+            padding=ft.Padding.only(
+                left=12 if is_mobile else 16,
+                right=12 if is_mobile else 16,
+                top=10,
+            ),
+            content=ft.Column(
+                spacing=8,
+                controls=[search_field, status_filter],
+            ),
         )
 
         return ft.View(
@@ -80,7 +203,13 @@ class CarBuilder(Builder):
             appbar=title,
             navigation_bar=self.get_nav_bar(1),
             data="custom_scroll",
-            controls=[cars_grid],
+            controls=[
+                ft.Column(
+                    expand=True,
+                    spacing=4,
+                    controls=[filter_header, cars_grid, empty_filter_box],
+                )
+            ],
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
         )
@@ -344,9 +473,57 @@ class CarBuilder(Builder):
             icon_color=ft.Colors.RED_500,
         )
 
-        # --- Диалог и кнопка удаления автомобиля ---
+        is_car_archived = car.status == CarStatus.archived
+
+        # --- Диалог и кнопка удаления / архивации / разархивации автомобиля ---
         def open_car_remove_dialog(e: ft.ControlEvent) -> None:
-            """Проверяет историю машины и открывает либо полное удаление, либо архивацию."""
+            """Проверяет историю машины и открывает удаление, архивацию либо разархивацию."""
+            if is_car_archived:
+
+                def close_unarchive_dialog(ev: ft.ControlEvent) -> None:
+                    unarchive_dialog.open = False
+                    self.page.update()
+
+                async def confirm_unarchive(ev: ft.ControlEvent) -> None:
+                    unarchive_dialog.open = False
+                    try:
+                        with session_factory() as db:
+                            db_car = db.get(Car, car.id)
+                            if db_car:
+                                db_car.status = CarStatus.available
+                                db.commit()
+                                logger.info(f"Car ID={car.id} unarchived.")
+                            else:
+                                logger.warning(
+                                    f"Car ID={car.id} not found during unarchiving."
+                                )
+                        self.page.update()
+                        await self.page.push_route("/cars")
+                    except Exception:
+                        logger.exception(f"Failed to unarchive car ID={car.id}.")
+
+                unarchive_dialog = ft.AlertDialog(
+                    title=ft.Text("Разархивировать автомобиль?"),
+                    content=ft.Text(
+                        f"{car.name} вернётся в общий список автомобилей и календарь аренд."
+                    ),
+                    actions=[
+                        ft.TextButton(
+                            localization.back, on_click=close_unarchive_dialog
+                        ),
+                        ft.TextButton(
+                            "Разархивировать",
+                            on_click=confirm_unarchive,
+                            style=ft.ButtonStyle(color=ft.Colors.GREEN_600),
+                        ),
+                    ],
+                )
+                if unarchive_dialog not in self.page.overlay:
+                    self.page.overlay.append(unarchive_dialog)
+                unarchive_dialog.open = True
+                self.page.update()
+                return
+
             with session_factory() as db:
                 # 1. Проверяем, есть ли вообще какие-либо аренды у этой машины
                 rentals_count = (
@@ -356,7 +533,7 @@ class CarBuilder(Builder):
                     or 0
                 )
 
-                # 2. Если аренды есть, проверяем, не идет ли одна из них прямо сейчас или в будущем
+                # 2. Если аренды есть, проверяем, не идет ли активная аренда прямо сейчас или в будущем
                 has_active_rentals = False
                 if rentals_count > 0:
                     now = datetime.now()
@@ -365,6 +542,7 @@ class CarBuilder(Builder):
                         .where(
                             and_(
                                 Rental.car_id == car.id,
+                                Rental.status == RentalStatus.active,
                                 or_(Rental.end_date >= now, Rental.end_date.is_(None)),
                             )
                         )
@@ -385,6 +563,7 @@ class CarBuilder(Builder):
                     open=True,
                 )
                 self.page.overlay.append(snack)
+                self.page.update()
                 return
 
             is_permanent_delete = rentals_count == 0
@@ -420,7 +599,7 @@ class CarBuilder(Builder):
                                 db.delete(db_car)
                             else:
                                 # Переводим в архив, сохраняя финансовую историю
-                                db_car.status = CarStatus.ARCHIVED
+                                db_car.status = CarStatus.archived
                             db.commit()
                             logger.info(
                                 f"Car ID={car.id} {'permanently deleted' if is_permanent_delete else 'archived'}."
@@ -472,10 +651,24 @@ class CarBuilder(Builder):
             dialog.open = True
             self.page.update()
 
+        has_car_rentals = bool(car.rentals)
+        if is_car_archived:
+            car_action_icon = ft.Icons.UNARCHIVE_OUTLINED
+            car_action_color = ft.Colors.GREEN_600
+            car_action_tooltip = "Разархивировать"
+        elif has_car_rentals:
+            car_action_icon = ft.Icons.ARCHIVE_OUTLINED
+            car_action_color = ft.Colors.ORANGE_600
+            car_action_tooltip = "Перенести в архив"
+        else:
+            car_action_icon = ft.Icons.DELETE_OUTLINE
+            car_action_color = ft.Colors.ERROR
+            car_action_tooltip = "Удалить автомобиль"
+
         remove_car_button = ft.IconButton(
-            icon=ft.Icons.ARCHIVE_OUTLINED,
-            icon_color=ft.Colors.ORANGE_600,
-            tooltip="Перенести в архив",
+            icon=car_action_icon,
+            icon_color=car_action_color,
+            tooltip=car_action_tooltip,
             on_click=open_car_remove_dialog,
             alignment=ft.Alignment.CENTER_RIGHT,
         )

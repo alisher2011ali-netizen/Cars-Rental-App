@@ -155,7 +155,8 @@ class Car(Base):
         now = datetime.now()
 
         is_currently_rented = any(
-            rental.start_date <= now
+            rental.status == RentalStatus.active
+            and rental.start_date <= now
             and (rental.end_date is None or rental.end_date >= now)
             for rental in self.rentals
         )

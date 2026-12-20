@@ -19,9 +19,79 @@ from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
 
+RENTALS_PAGE_SIZE = 30
+
 
 class RentalBuilder(Builder):
     """Build UI views for RENTALS."""
+
+    @staticmethod
+    def _rental_search_blob(rental: Rental) -> str:
+        """Build a lowercase search string across rental fields and linked entities."""
+        parts: list[str] = [str(rental.id)]
+        if rental.car:
+            parts.append(rental.car.name)
+            if rental.car.plate_number:
+                parts.append(rental.car.plate_number)
+        if rental.tenant:
+            parts.append(rental.tenant.name)
+            if rental.tenant.phone_number:
+                parts.append(rental.tenant.phone_number)
+        if rental.notes:
+            parts.append(rental.notes)
+        if rental.start_date:
+            parts.append(f"{rental.start_date:%d.%m.%Y}")
+        return " ".join(parts).lower()
+
+    @classmethod
+    def _load_rentals_page(
+        cls,
+        page: int = 1,
+        page_size: int = RENTALS_PAGE_SIZE,
+        *,
+        search_query: str = "",
+        status_filter: str = "all",
+    ) -> tuple[list[Rental], int, int]:
+        """Load one page of rentals matching filters alongside filtered and total DB counts."""
+        q = search_query.strip().lower()
+        with session_factory() as db:
+            db_total_count = db.scalar(select(func.count(Rental.id))) or 0
+
+            base_stmt = select(Rental).options(
+                selectinload(Rental.car),
+                selectinload(Rental.tenant),
+            )
+            count_stmt = select(func.count(Rental.id))
+
+            status_map = {
+                "active": RentalStatus.active,
+                "completed": RentalStatus.completed,
+                "cancelled": RentalStatus.cancelled,
+            }
+            if status_filter in status_map:
+                st_val = status_map[status_filter]
+                base_stmt = base_stmt.where(Rental.status == st_val)
+                count_stmt = count_stmt.where(Rental.status == st_val)
+
+            base_stmt = base_stmt.order_by(Rental.start_date.desc(), Rental.id.desc())
+
+            if not q:
+                total_count = db.scalar(count_stmt) or 0
+                total_pages = max(1, (total_count + page_size - 1) // page_size)
+                safe_page = max(1, min(page, total_pages))
+                offset = (safe_page - 1) * page_size
+                items = list(
+                    db.scalars(base_stmt.limit(page_size).offset(offset)).all()
+                )
+                return items, total_count, db_total_count
+
+            candidates = list(db.scalars(base_stmt).all())
+            filtered = [r for r in candidates if q in cls._rental_search_blob(r)]
+            total_count = len(filtered)
+            total_pages = max(1, (total_count + page_size - 1) // page_size)
+            safe_page = max(1, min(page, total_pages))
+            offset = (safe_page - 1) * page_size
+            return filtered[offset : offset + page_size], total_count, db_total_count
 
     def build_rentals_view(self) -> ft.View:
         """Build the rentals view with Gantt calendar (default), list mode, and desktop metrics."""
@@ -161,37 +231,133 @@ class RentalBuilder(Builder):
         else:
             calendar_content = calendar_widget
 
-        if rentals_list:
-            list_content = ft.Container(
-                padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-                expand=True,
-                content=ft.Column(
-                    controls=[self.create_rental_card(r) for r in rentals_list],
-                    scroll=ft.ScrollMode.AUTO,
-                    spacing=10,
-                    expand=True,
-                ),
+        list_state: dict[str, object] = {
+            "page": 1,
+            "search": "",
+            "status": "all",  # all | active | completed | cancelled
+        }
+
+        rental_cards_col = ft.Column(
+            scroll=ft.ScrollMode.AUTO,
+            spacing=10,
+            expand=True,
+        )
+
+        def on_rentals_page_change(new_page: int) -> None:
+            list_state["page"] = new_page
+            logger.info(f"Rentals list page changed to {new_page}.")
+            render_rentals_list_page()
+            self.page.update()
+
+        rentals_pagination_bar, update_rentals_pagination = self.build_pagination_bar(
+            on_rentals_page_change
+        )
+
+        def render_rentals_list_page() -> None:
+            items, total_count, db_total_count = self._load_rentals_page(
+                page=int(list_state["page"]),
+                page_size=RENTALS_PAGE_SIZE,
+                search_query=str(list_state["search"]),
+                status_filter=str(list_state["status"]),
             )
-        else:
-            list_content = ft.Container(
-                expand=True,
-                alignment=ft.Alignment.CENTER,
-                padding=32,
-                content=ft.Column(
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=12,
-                    controls=[
-                        ft.Icon(ft.Icons.KEY, size=54, color=ft.Colors.GREY_400),
-                        ft.Text(
-                            localization.no_added_rentals,
-                            size=16,
-                            color=ft.Colors.ON_SURFACE_VARIANT,
-                            text_align=ft.TextAlign.CENTER,
+            total_pages = max(
+                1, (total_count + RENTALS_PAGE_SIZE - 1) // RENTALS_PAGE_SIZE
+            )
+            safe_page = max(1, min(int(list_state["page"]), total_pages))
+            list_state["page"] = safe_page
+
+            rental_cards_col.controls.clear()
+            if items:
+                for r in items:
+                    rental_cards_col.controls.append(self.create_rental_card(r))
+            else:
+                empty_msg = (
+                    localization.no_added_rentals
+                    if db_total_count == 0
+                    else "По заданным фильтрам аренд не найдено"
+                )
+                rental_cards_col.controls.append(
+                    ft.Container(
+                        expand=True,
+                        alignment=ft.Alignment.CENTER,
+                        padding=32,
+                        content=ft.Column(
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=12,
+                            controls=[
+                                ft.Icon(ft.Icons.KEY, size=54, color=ft.Colors.GREY_400),
+                                ft.Text(
+                                    empty_msg,
+                                    size=16,
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                            ],
                         ),
-                    ],
+                    )
+                )
+
+            update_rentals_pagination(safe_page, total_pages, total_count)
+
+        def on_rentals_search_change(e: ft.ControlEvent) -> None:
+            list_state["search"] = e.control.value or ""
+            list_state["page"] = 1
+            render_rentals_list_page()
+            self.page.update()
+
+        def on_rentals_status_change(e: ft.ControlEvent) -> None:
+            list_state["status"] = next(iter(e.control.selected), "all")
+            list_state["page"] = 1
+            render_rentals_list_page()
+            self.page.update()
+
+        rentals_search_field = ft.TextField(
+            hint_text="Поиск по машине, номеру, водителю...",
+            prefix_icon=ft.Icons.SEARCH,
+            dense=True,
+            on_change=on_rentals_search_change,
+        )
+
+        rentals_status_filter = ft.SegmentedButton(
+            selected=["all"],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            on_change=on_rentals_status_change,
+            segments=[
+                ft.Segment(value="all", label=ft.Text("Все")),
+                ft.Segment(
+                    value="active",
+                    label=ft.Text("Актив." if is_mobile else "Активные"),
                 ),
-            )
+                ft.Segment(
+                    value="completed",
+                    label=ft.Text("Заверш." if is_mobile else "Завершённые"),
+                ),
+                ft.Segment(
+                    value="cancelled",
+                    label=ft.Text("Отмен." if is_mobile else "Отменённые"),
+                ),
+            ],
+        )
+
+        render_rentals_list_page()
+
+        list_content = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+            expand=True,
+            content=ft.Column(
+                spacing=10,
+                expand=True,
+                controls=[
+                    rentals_search_field,
+                    rentals_status_filter,
+                    rental_cards_col,
+                    rentals_pagination_bar,
+                ],
+            ),
+        )
 
         body_container = ft.Container(content=calendar_content, expand=True)
 
@@ -969,6 +1135,11 @@ class RentalBuilder(Builder):
                         form_error.visible = True
                         return
 
+                    initial_status = (
+                        RentalStatus.completed
+                        if data["end"] is not None and data["end"] < datetime.now()
+                        else RentalStatus.active
+                    )
                     new_rental = Rental(
                         car_id=car_id,
                         tenant_id=tenant_id,
@@ -977,6 +1148,7 @@ class RentalBuilder(Builder):
                         period=data["period"],
                         price_per_period=data["price"],
                         total_cost=data["total"],
+                        status=initial_status,
                         notes=notes_field.value or None,
                     )
 

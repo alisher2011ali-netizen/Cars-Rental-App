@@ -16,7 +16,7 @@ from core.models import (
     session_factory,
 )
 from services.localization import localization
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 from ui.builders.base import Builder
 
@@ -47,6 +47,8 @@ GENERAL_EXPENSE_CATEGORIES = [
     "Связь",
     "Другое",
 ]
+
+FINANCES_PAGE_SIZE = 50
 
 
 class FinanceBuilder(Builder):
@@ -269,10 +271,52 @@ class FinanceBuilder(Builder):
         )
         self.page.show_dialog(sheet)
 
+    @staticmethod
+    def _load_calculator_payments(
+        *,
+        mode: str = "all",
+        entity_id: int | None = None,
+        start_dt: datetime | None = None,
+        end_dt: datetime | None = None,
+    ) -> list[Payment]:
+        """Load filtered payments for the calculator using SQL predicates."""
+        if mode in ("car", "tenant") and entity_id is None:
+            return []
+
+        eff_dt_expr = func.coalesce(Payment.processing_date, Payment.date)
+        with session_factory() as db:
+            stmt = select(Payment).options(
+                selectinload(Payment.rental).selectinload(Rental.car),
+                selectinload(Payment.rental).selectinload(Rental.tenant),
+                selectinload(Payment.car),
+                selectinload(Payment.tenant),
+            )
+            if mode == "car":
+                stmt = stmt.where(
+                    or_(
+                        Payment.car_id == entity_id,
+                        Payment.rental.has(Rental.car_id == entity_id),
+                    )
+                )
+            elif mode == "tenant":
+                stmt = stmt.where(
+                    or_(
+                        Payment.tenant_id == entity_id,
+                        Payment.rental.has(Rental.tenant_id == entity_id),
+                    )
+                )
+            if start_dt is not None:
+                stmt = stmt.where(eff_dt_expr >= start_dt)
+            if end_dt is not None:
+                stmt = stmt.where(eff_dt_expr <= end_dt)
+
+            stmt = stmt.order_by(eff_dt_expr.desc(), Payment.id.desc())
+            return list(db.scalars(stmt).all())
+
     def build_calculator_tab(
         self, initial_payments: list[Payment] | None = None
     ) -> tuple[ft.Container, Callable[[], None]]:
-        """Build the interactive financial calculator tab and its refresh callback."""
+        """Build the lazy financial calculator tab with explicit calculation trigger."""
         with session_factory() as db:
             cars_list = list(
                 db.scalars(
@@ -291,20 +335,18 @@ class FinanceBuilder(Builder):
 
         cars_by_id = {c.id: c for c in cars_list}
         tenants_by_id = {t.id: t for t in tenants_list}
-        payments_cache: list[Payment] = (
-            list(initial_payments)
-            if initial_payments is not None
-            else self._load_payments()
-        )
+        matched_cache: list[Payment] = []
 
         now = datetime.now()
         calc_state: dict[str, object] = {
             "mode": "all",  # all | car | tenant
             "car_id": None,
             "tenant_id": None,
-            "period": "all",  # all | this_month | prev_month | custom
+            "period": "this_month",  # this_month | custom | all
             "start_date": now.replace(day=1).date(),
             "end_date": now.date(),
+            "has_calculated": False,
+            "ops_page": 1,
         }
 
         entity_title_text = ft.Text(
@@ -312,6 +354,42 @@ class FinanceBuilder(Builder):
             size=14,
             weight=ft.FontWeight.W_600,
         )
+
+        def show_prompt_card(
+            message: str,
+            icon: str = ft.Icons.CALCULATE,
+        ) -> None:
+            results_col.controls.clear()
+            results_col.controls.append(
+                ft.Container(
+                    padding=28,
+                    alignment=ft.Alignment.CENTER,
+                    border_radius=12,
+                    bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                    border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                    content=ft.Column(
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=8,
+                        controls=[
+                            ft.Icon(icon, size=44, color=ft.Colors.PRIMARY),
+                            ft.Text(
+                                message,
+                                size=14,
+                                color=ft.Colors.ON_SURFACE_VARIANT,
+                                text_align=ft.TextAlign.CENTER,
+                            ),
+                        ],
+                    ),
+                )
+            )
+
+        def mark_params_changed() -> None:
+            if calc_state["has_calculated"]:
+                calc_state["has_calculated"] = False
+                matched_cache.clear()
+                show_prompt_card(
+                    "Параметры изменены — нажмите «Посчитать» для расчёта"
+                )
 
         def refresh_entity_label() -> None:
             mode = calc_state["mode"]
@@ -345,7 +423,7 @@ class FinanceBuilder(Builder):
                 calc_state["car_id"] = None
             logger.info(f"Calculator entity changed: mode={mode} entity_id={item_id}")
             refresh_entity_label()
-            render_results()
+            mark_params_changed()
 
         entity_selector = ft.Container(
             visible=False,
@@ -377,7 +455,7 @@ class FinanceBuilder(Builder):
             calc_state["mode"] = mode
             logger.info(f"Calculator mode switched to '{mode}'.")
             refresh_entity_label()
-            render_results()
+            mark_params_changed()
             self.page.update()
 
         mode_toggle = ft.SegmentedButton(
@@ -410,7 +488,7 @@ class FinanceBuilder(Builder):
                 calc_state["start_date"] = d
                 start_btn.content = f"С: {d:%d.%m.%Y}"
                 logger.info(f"Calculator custom start_date set to {d}.")
-                render_results()
+                mark_params_changed()
                 self.page.update()
 
         def on_end_picked(e: ft.ControlEvent) -> None:
@@ -420,7 +498,7 @@ class FinanceBuilder(Builder):
                 calc_state["end_date"] = d
                 end_btn.content = f"По: {d:%d.%m.%Y}"
                 logger.info(f"Calculator custom end_date set to {d}.")
-                render_results()
+                mark_params_changed()
                 self.page.update()
 
         start_picker = ft.DatePicker(
@@ -442,28 +520,61 @@ class FinanceBuilder(Builder):
         )
 
         def on_period_change(e: ft.ControlEvent) -> None:
-            period_key = next(iter(e.control.selected), "all")
+            period_key = next(iter(e.control.selected), "this_month")
             calc_state["period"] = period_key
             custom_dates_row.visible = period_key == "custom"
             logger.info(f"Calculator period changed to '{period_key}'.")
-            render_results()
+            mark_params_changed()
             self.page.update()
 
         period_toggle = ft.SegmentedButton(
-            selected=["all"],
+            selected=["this_month"],
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
             on_change=on_period_change,
             segments=[
-                ft.Segment(value="all", label=ft.Text("Всё время")),
                 ft.Segment(value="this_month", label=ft.Text("Этот месяц")),
-                ft.Segment(value="prev_month", label=ft.Text("Прошлый месяц")),
                 ft.Segment(value="custom", label=ft.Text("Период")),
+                ft.Segment(value="all", label=ft.Text("Всё время")),
             ],
         )
 
         results_col = ft.Column(spacing=14)
+        calc_ops_cards_col = ft.Column(spacing=10)
+
+        def on_calc_ops_page_change(new_page: int) -> None:
+            calc_state["ops_page"] = new_page
+            render_calc_ops_page()
+            self.page.update()
+
+        calc_pagination_bar, update_calc_pagination = self.build_pagination_bar(
+            on_calc_ops_page_change
+        )
+
+        def render_calc_ops_page() -> None:
+            total_count = len(matched_cache)
+            total_pages = max(
+                1, (total_count + FINANCES_PAGE_SIZE - 1) // FINANCES_PAGE_SIZE
+            )
+            safe_page = max(1, min(int(calc_state["ops_page"]), total_pages))
+            calc_state["ops_page"] = safe_page
+            offset = (safe_page - 1) * FINANCES_PAGE_SIZE
+            page_items = matched_cache[offset : offset + FINANCES_PAGE_SIZE]
+
+            calc_ops_cards_col.controls.clear()
+            if page_items:
+                for p in page_items:
+                    calc_ops_cards_col.controls.append(self.create_payment_card(p))
+            else:
+                calc_ops_cards_col.controls.append(
+                    ft.Text(
+                        "Операций за выбранный период не найдено",
+                        size=13,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    )
+                )
+            update_calc_pagination(safe_page, total_pages, total_count)
 
         def build_kpi_card(
             title: str,
@@ -507,7 +618,7 @@ class FinanceBuilder(Builder):
                 ),
             )
 
-        def render_results() -> None:
+        def run_calculation() -> None:
             results_col.controls.clear()
             mode = str(calc_state["mode"])
             entity_id: int | None = None
@@ -517,35 +628,14 @@ class FinanceBuilder(Builder):
                 entity_id = calc_state["tenant_id"]  # type: ignore[assignment]
 
             if mode in ("car", "tenant") and entity_id is None:
-                results_col.controls.append(
-                    ft.Container(
-                        padding=28,
-                        alignment=ft.Alignment.CENTER,
-                        border_radius=12,
-                        bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
-                        border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-                        content=ft.Column(
-                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                            spacing=8,
-                            controls=[
-                                ft.Icon(
-                                    ft.Icons.DIRECTIONS_CAR
-                                    if mode == "car"
-                                    else ft.Icons.PERSON_SEARCH,
-                                    size=44,
-                                    color=ft.Colors.PRIMARY,
-                                ),
-                                ft.Text(
-                                    "Нажмите на поле выше и выберите автомобиль"
-                                    if mode == "car"
-                                    else "Нажмите на поле выше и выберите водителя",
-                                    size=14,
-                                    color=ft.Colors.ON_SURFACE_VARIANT,
-                                    text_align=ft.TextAlign.CENTER,
-                                ),
-                            ],
-                        ),
-                    )
+                calc_state["has_calculated"] = False
+                show_prompt_card(
+                    "Сначала выберите автомобиль выше и нажмите «Посчитать»"
+                    if mode == "car"
+                    else "Сначала выберите водителя выше и нажмите «Посчитать»",
+                    icon=ft.Icons.DIRECTIONS_CAR
+                    if mode == "car"
+                    else ft.Icons.PERSON_SEARCH,
                 )
                 return
 
@@ -555,8 +645,18 @@ class FinanceBuilder(Builder):
                     calc_state["start_date"],
                     calc_state["end_date"],
                 )
+                if initial_payments is not None:
+                    source_payments = list(initial_payments)
+                else:
+                    source_payments = self._load_calculator_payments(
+                        mode=mode,
+                        entity_id=entity_id,
+                        start_dt=start_dt,
+                        end_dt=end_dt,
+                    )
+
                 summary = self.calculate_finances_summary(
-                    payments_cache,
+                    source_payments,
                     mode=mode,
                     entity_id=entity_id,
                     start_dt=start_dt,
@@ -566,6 +666,9 @@ class FinanceBuilder(Builder):
                 logger.exception("Failed to calculate financial summary.")
                 return
 
+            calc_state["has_calculated"] = True
+            calc_state["ops_page"] = 1
+
             total_income: Decimal = summary["total_income"]
             total_expense: Decimal = summary["total_expense"]
             net_profit: Decimal = summary["net_profit"]
@@ -573,6 +676,15 @@ class FinanceBuilder(Builder):
             expense_count: int = summary["expense_count"]
             categories: list[tuple[str, Decimal, int]] = summary["expense_by_category"]
             matched_payments: list[Payment] = summary["matched_payments"]
+
+            matched_cache.clear()
+            matched_cache.extend(matched_payments)
+
+            logger.info(
+                f"Calculator summary computed: mode={mode} entity_id={entity_id} "
+                f"period={calc_state['period']} count={len(matched_payments)} "
+                f"income={total_income} expense={total_expense}"
+            )
 
             expense_prefix = "-" if total_expense > 0 else ""
             profit_prefix = "+" if net_profit > 0 else ""
@@ -679,33 +791,35 @@ class FinanceBuilder(Builder):
                 )
             )
 
-            # Подходящие операции
-            ops_controls: list[ft.Control] = [
-                ft.Text(
-                    f"Операции за период ({len(matched_payments)})",
-                    size=16,
-                    weight=ft.FontWeight.BOLD,
-                )
-            ]
-            if matched_payments:
-                for p in matched_payments:
-                    ops_controls.append(self.create_payment_card(p))
-            else:
-                ops_controls.append(
+            # Подходящие операции (постранично, по 50 на страницу)
+            render_calc_ops_page()
+            results_col.controls.extend(
+                [
                     ft.Text(
-                        "Операций за выбранный период не найдено",
-                        size=13,
-                        color=ft.Colors.ON_SURFACE_VARIANT,
-                    )
-                )
-            results_col.controls.extend(ops_controls)
+                        f"Операции за период ({len(matched_payments)})",
+                        size=16,
+                        weight=ft.FontWeight.BOLD,
+                    ),
+                    calc_ops_cards_col,
+                    calc_pagination_bar,
+                ]
+            )
+
+        def on_calculate_click(e: ft.ControlEvent) -> None:
+            run_calculation()
+            self.page.update()
+
+        calculate_button = ft.Button(
+            "Посчитать",
+            icon=ft.Icons.CALCULATE,
+            on_click=on_calculate_click,
+        )
 
         def refresh_calculator() -> None:
-            payments_cache.clear()
-            payments_cache.extend(self._load_payments())
-            render_results()
+            if calc_state["has_calculated"]:
+                run_calculation()
 
-        render_results()
+        show_prompt_card("Выберите параметры выше и нажмите «Посчитать»")
 
         calculator_container = ft.Container(
             expand=True,
@@ -732,6 +846,10 @@ class FinanceBuilder(Builder):
                                 entity_selector,
                                 period_toggle,
                                 custom_dates_row,
+                                ft.Row(
+                                    alignment=ft.MainAxisAlignment.END,
+                                    controls=[calculate_button],
+                                ),
                             ],
                         ),
                     ),
@@ -763,9 +881,84 @@ class FinanceBuilder(Builder):
             )
             return list(db.scalars(stmt).all())
 
+    @staticmethod
+    def _payment_search_blob(payment: Payment) -> str:
+        """Build a lowercase search string across payment fields and linked entities."""
+        parts: list[str] = []
+        if payment.amount is not None:
+            parts.append(str(abs(payment.amount)))
+        for val in (payment.category, payment.notes, payment.description):
+            if val:
+                parts.append(val)
+        dt = payment.processing_date or payment.date
+        if dt:
+            parts.append(f"{dt:%d.%m.%Y}")
+        if payment.car:
+            parts.append(payment.car.name)
+            if payment.car.plate_number:
+                parts.append(payment.car.plate_number)
+        if payment.tenant:
+            parts.append(payment.tenant.name)
+        if payment.rental:
+            if payment.rental.car:
+                parts.append(payment.rental.car.name)
+                if payment.rental.car.plate_number:
+                    parts.append(payment.rental.car.plate_number)
+            if payment.rental.tenant:
+                parts.append(payment.rental.tenant.name)
+        return " ".join(parts).lower()
+
+    @classmethod
+    def _load_payments_page(
+        cls,
+        page: int = 1,
+        page_size: int = FINANCES_PAGE_SIZE,
+        *,
+        search_query: str = "",
+        type_filter: str = "all",
+    ) -> tuple[list[Payment], int, int]:
+        """Load one page of payments matching filters alongside filtered and total DB counts."""
+        q = search_query.strip().lower()
+        with session_factory() as db:
+            db_total_count = db.scalar(select(func.count(Payment.id))) or 0
+
+            base_stmt = select(Payment).options(
+                selectinload(Payment.rental).selectinload(Rental.car),
+                selectinload(Payment.rental).selectinload(Rental.tenant),
+                selectinload(Payment.car),
+                selectinload(Payment.tenant),
+            )
+            count_stmt = select(func.count(Payment.id))
+
+            if type_filter == "income":
+                base_stmt = base_stmt.where(Payment.type == PaymentType.income)
+                count_stmt = count_stmt.where(Payment.type == PaymentType.income)
+            elif type_filter == "expense":
+                base_stmt = base_stmt.where(Payment.type == PaymentType.expense)
+                count_stmt = count_stmt.where(Payment.type == PaymentType.expense)
+
+            base_stmt = base_stmt.order_by(Payment.date.desc(), Payment.id.desc())
+
+            if not q:
+                total_count = db.scalar(count_stmt) or 0
+                total_pages = max(1, (total_count + page_size - 1) // page_size)
+                safe_page = max(1, min(page, total_pages))
+                offset = (safe_page - 1) * page_size
+                items = list(
+                    db.scalars(base_stmt.limit(page_size).offset(offset)).all()
+                )
+                return items, total_count, db_total_count
+
+            candidates = list(db.scalars(base_stmt).all())
+            filtered = [p for p in candidates if q in cls._payment_search_blob(p)]
+            total_count = len(filtered)
+            total_pages = max(1, (total_count + page_size - 1) // page_size)
+            safe_page = max(1, min(page, total_pages))
+            offset = (safe_page - 1) * page_size
+            return filtered[offset : offset + page_size], total_count, db_total_count
+
     def build_finances_view(self) -> ft.View:
-        """Build the finances view with Operations and Calculator tabs."""
-        payments_list = self._load_payments()
+        """Build the finances view with paginated Operations and Calculator tabs."""
         is_mobile = (self.page.width or 1024) < 768
 
         title = ft.AppBar(
@@ -786,12 +979,18 @@ class FinanceBuilder(Builder):
             else None
         )
 
-        calculator_tab_content, refresh_calculator = self.build_calculator_tab(
-            payments_list
-        )
+        calculator_tab_content, refresh_calculator = self.build_calculator_tab()
         file_picker = ft.FilePicker()
 
-        def build_empty_operations_box(*, show_add_button: bool) -> ft.Container:
+        ops_state: dict[str, object] = {
+            "page": 1,
+            "search": "",
+            "type": "all",  # all | income | expense
+        }
+
+        def build_empty_operations_box(
+            *, show_add_button: bool, message: str
+        ) -> ft.Container:
             controls_list: list[ft.Control] = [
                 ft.Icon(
                     ft.Icons.ATTACH_MONEY,
@@ -799,7 +998,7 @@ class FinanceBuilder(Builder):
                     color=ft.Colors.GREY_400,
                 ),
                 ft.Text(
-                    localization.no_operations_history,
+                    message,
                     size=16,
                     color=ft.Colors.ON_SURFACE_VARIANT,
                     text_align=ft.TextAlign.CENTER,
@@ -824,6 +1023,61 @@ class FinanceBuilder(Builder):
                 ),
             )
 
+        payments_cards_col = ft.Column(
+            spacing=10,
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        )
+
+        def on_ops_page_change(new_page: int) -> None:
+            ops_state["page"] = new_page
+            logger.info(f"Finances operations page changed to {new_page}.")
+            render_operations_page()
+            self.page.update()
+
+        pagination_bar, update_pagination_bar = self.build_pagination_bar(
+            on_ops_page_change
+        )
+
+        def render_operations_page() -> None:
+            items, total_count, db_total_count = self._load_payments_page(
+                page=int(ops_state["page"]),
+                page_size=FINANCES_PAGE_SIZE,
+                search_query=str(ops_state["search"]),
+                type_filter=str(ops_state["type"]),
+            )
+            total_pages = max(
+                1, (total_count + FINANCES_PAGE_SIZE - 1) // FINANCES_PAGE_SIZE
+            )
+            safe_page = max(1, min(int(ops_state["page"]), total_pages))
+            ops_state["page"] = safe_page
+
+            payments_cards_col.controls.clear()
+            if items:
+                for p in items:
+                    payments_cards_col.controls.append(self.create_payment_card(p))
+            elif db_total_count == 0:
+                payments_cards_col.controls.append(
+                    build_empty_operations_box(
+                        show_add_button=is_mobile,
+                        message=localization.no_operations_history,
+                    )
+                )
+            else:
+                payments_cards_col.controls.append(
+                    build_empty_operations_box(
+                        show_add_button=False,
+                        message="По заданным фильтрам операций не найдено",
+                    )
+                )
+
+            update_pagination_bar(safe_page, total_pages, total_count)
+
+        def refresh_all_panels() -> None:
+            render_operations_page()
+            refresh_calculator()
+            self.page.update()
+
         async def pick_pdf_click(e: ft.ControlEvent) -> None:
             try:
                 files = await file_picker.pick_files(
@@ -837,10 +1091,8 @@ class FinanceBuilder(Builder):
                 # Refresh current view only on successful parse to reflect newly created transactions
                 if self.connector.save_statement(file.path):
                     logger.info(f"Statement imported successfully from '{file.path}'.")
-                    if is_mobile:
-                        await self.page.push_route("/finances")
-                    else:
-                        refresh_all_panels()
+                    ops_state["page"] = 1
+                    refresh_all_panels()
                 else:
                     logger.warning(f"Failed to import statement from '{file.path}'.")
             except Exception:
@@ -852,88 +1104,85 @@ class FinanceBuilder(Builder):
             localization.upload_statement,
             icon=ft.Icons.UPLOAD_FILE,
             on_click=pick_pdf_click,
-            align=ft.Alignment.TOP_RIGHT,
+        )
+
+        def on_ops_search_change(e: ft.ControlEvent) -> None:
+            ops_state["search"] = e.control.value or ""
+            ops_state["page"] = 1
+            render_operations_page()
+            self.page.update()
+
+        def on_ops_type_change(e: ft.ControlEvent) -> None:
+            ops_state["type"] = next(iter(e.control.selected), "all")
+            ops_state["page"] = 1
+            render_operations_page()
+            self.page.update()
+
+        ops_search_field = ft.TextField(
+            hint_text="Поиск по сумме, категории, авто, водителю...",
+            prefix_icon=ft.Icons.SEARCH,
+            dense=True,
+            on_change=on_ops_search_change,
+        )
+
+        ops_type_filter = ft.SegmentedButton(
+            selected=["all"],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            on_change=on_ops_type_change,
+            segments=[
+                ft.Segment(value="all", label=ft.Text("Все")),
+                ft.Segment(value="income", label=ft.Text("Доходы")),
+                ft.Segment(value="expense", label=ft.Text("Расходы")),
+            ],
+        )
+
+        render_operations_page()
+
+        header_row = ft.Row(
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            wrap=True,
+            spacing=8,
+            controls=[
+                ft.Text(
+                    "История операций",
+                    size=18,
+                    weight=ft.FontWeight.BOLD,
+                ),
+                upload_button,
+            ],
+        )
+
+        operations_list_panel = ft.Container(
+            expand=True,
+            padding=(
+                ft.Padding.all(12)
+                if is_mobile
+                else ft.Padding.only(left=16, top=12, bottom=12)
+            ),
+            content=ft.Column(
+                spacing=10,
+                expand=True,
+                controls=[
+                    header_row,
+                    ft.Column(
+                        spacing=8,
+                        controls=[ops_search_field, ops_type_filter],
+                    ),
+                    payments_cards_col,
+                    pagination_bar,
+                ],
+            ),
         )
 
         if is_mobile:
-            if not payments_list:
-                operations_tab_content: ft.Control = ft.Container(
-                    padding=12,
-                    expand=True,
-                    content=ft.Column(
-                        spacing=12,
-                        expand=True,
-                        controls=[
-                            upload_button,
-                            build_empty_operations_box(show_add_button=True),
-                        ],
-                    ),
-                )
-            else:
-                operations_tab_content = ft.Container(
-                    padding=12,
-                    expand=True,
-                    content=ft.Column(
-                        [
-                            upload_button,
-                            *[self.create_payment_card(p) for p in payments_list],
-                        ],
-                        spacing=12,
-                        scroll=ft.ScrollMode.AUTO,
-                        expand=True,
-                    ),
-                )
+            operations_tab_content: ft.Control = operations_list_panel
         else:
-            # --- Десктопный режим: слева список операций, справа постоянная форма ---
-            payments_cards_col = ft.Column(
-                spacing=10,
-                scroll=ft.ScrollMode.AUTO,
-                expand=True,
-            )
-
-            def render_payments_cards(items: list[Payment]) -> None:
-                payments_cards_col.controls.clear()
-                if items:
-                    for p in items:
-                        payments_cards_col.controls.append(self.create_payment_card(p))
-                else:
-                    payments_cards_col.controls.append(
-                        build_empty_operations_box(show_add_button=False)
-                    )
-
-            def refresh_all_panels() -> None:
-                latest = self._load_payments()
-                render_payments_cards(latest)
-                refresh_calculator()
-                self.page.update()
-
-            render_payments_cards(payments_list)
-
-            left_panel = ft.Container(
-                expand=True,
-                padding=ft.Padding.only(left=16, top=12, bottom=12),
-                content=ft.Column(
-                    spacing=12,
-                    expand=True,
-                    controls=[
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            controls=[
-                                ft.Text(
-                                    "История операций",
-                                    size=18,
-                                    weight=ft.FontWeight.BOLD,
-                                ),
-                                upload_button,
-                            ],
-                        ),
-                        payments_cards_col,
-                    ],
-                ),
-            )
 
             def on_desktop_saved() -> None:
                 self.page.overlay.append(self.get_complete_snack_bar())
+                ops_state["page"] = 1
                 refresh_all_panels()
 
             right_panel = ft.Container(
@@ -949,7 +1198,7 @@ class FinanceBuilder(Builder):
                 expand=True,
                 spacing=16,
                 vertical_alignment=ft.CrossAxisAlignment.START,
-                controls=[left_panel, right_panel],
+                controls=[operations_list_panel, right_panel],
             )
 
         def on_tab_change(e: ft.ControlEvent) -> None:
@@ -1470,7 +1719,7 @@ class FinanceBuilder(Builder):
         )
         category_input = ft.TextField(
             label="Категория",
-            hint_text="Выберите ниже или введите свою",
+            hint_text="Выберите выше или введите свою",
         )
         category_chips_row = ft.Row(wrap=True, spacing=6)
 

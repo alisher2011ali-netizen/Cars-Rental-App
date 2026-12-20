@@ -959,6 +959,56 @@ class Builder:
             border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
         )
 
+    @staticmethod
+    def build_pagination_bar(
+        on_page_change: Callable[[int], None],
+    ) -> tuple[ft.Container, Callable[[int, int, int], None]]:
+        """Build a reusable bottom pagination bar and a state updater callback."""
+        nav_state = {"page": 1, "total_pages": 1}
+
+        info_text = ft.Text(
+            "Стр. 1 из 1",
+            size=13,
+            weight=ft.FontWeight.W_600,
+            color=ft.Colors.ON_SURFACE_VARIANT,
+            text_align=ft.TextAlign.CENTER,
+        )
+        prev_btn = ft.OutlinedButton(
+            "Назад",
+            icon=ft.Icons.CHEVRON_LEFT,
+            on_click=lambda _: on_page_change(max(1, nav_state["page"] - 1)),
+        )
+        next_btn = ft.OutlinedButton(
+            "Вперёд",
+            icon=ft.Icons.CHEVRON_RIGHT,
+            on_click=lambda _: on_page_change(
+                min(nav_state["total_pages"], nav_state["page"] + 1)
+            ),
+        )
+
+        bar = ft.Container(
+            visible=False,
+            padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+            border_radius=12,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[prev_btn, info_text, next_btn],
+            ),
+        )
+
+        def update_bar(page: int, total_pages: int, total_items: int) -> None:
+            nav_state["page"] = page
+            nav_state["total_pages"] = total_pages
+            prev_btn.disabled = page <= 1
+            next_btn.disabled = page >= total_pages
+            info_text.value = f"Стр. {page} из {total_pages} ({total_items})"
+            bar.visible = total_pages > 1
+
+        return bar, update_bar
+
     def _create_parsed_payment_card(
         self,
         payment: Payment,
