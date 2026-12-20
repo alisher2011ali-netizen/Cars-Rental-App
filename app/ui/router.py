@@ -92,6 +92,10 @@ class UIRouter:
                 view = FinanceBuilder(self.page).build_add_payment_view(
                     rental_id=int(troute.rental_id)
                 )
+            elif troute.match("/payments/:id(\\d+)"):
+                view = FinanceBuilder(self.page).build_edit_payment_view(
+                    int(troute.id)
+                )
             else:
                 match e.route:
                     case "/welcome":

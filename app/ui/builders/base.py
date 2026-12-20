@@ -839,7 +839,26 @@ class Builder:
             on_click=go_to_details,
         )
 
-    def create_payment_card(self, payment: Payment) -> ft.Container:
+    @staticmethod
+    def _format_payment_link_label(payment: Payment) -> str | None:
+        """Build a concise label describing the rental, car, or tenant linked to a payment."""
+        if payment.rental:
+            car_label = payment.rental.car.name if payment.rental.car else "—"
+            tenant_label = (
+                payment.rental.tenant.name if payment.rental.tenant else "—"
+            )
+            return f"{localization.rental} #{payment.rental.id} • {car_label} — {tenant_label}"
+        if payment.car:
+            return f"{localization.car}: {payment.car.name}"
+        if payment.tenant:
+            return f"{localization.tenants}: {payment.tenant.name}"
+        return None
+
+    def create_payment_card(
+        self,
+        payment: Payment,
+        on_click: Callable[[Payment], None] | None = None,
+    ) -> ft.Container:
         payment_type = "+" if payment.type == PaymentType.income else "-"
 
         text_color = (
@@ -849,14 +868,28 @@ class Builder:
         # Strip redundant decimal zeros to show compact currency amounts (e.g. 1500 instead of 1500.00)
         formatted_amount = f"{abs(payment.amount):.2f}".rstrip("0").rstrip(".")
 
+        def handle_click(e: ft.ControlEvent) -> None:
+            if on_click is not None:
+                on_click(payment)
+            else:
+                self.page.navigate(f"/payments/{payment.id}")
+
         if not payment.is_parsed:
             payment_card = self._create_not_parsed_payment_card(
-                payment, payment_type, formatted_amount, text_color
+                payment,
+                payment_type,
+                formatted_amount,
+                text_color,
+                on_click=handle_click,
             )
 
-        elif payment.is_parsed:
+        else:
             payment_card = self._create_parsed_payment_card(
-                payment, payment_type, formatted_amount, text_color
+                payment,
+                payment_type,
+                formatted_amount,
+                text_color,
+                on_click=handle_click,
             )
 
         return payment_card
@@ -867,24 +900,13 @@ class Builder:
         payment_type: str,
         formatted_amount: str,
         text_color: ft.ColorValue,
+        *,
+        on_click: Callable[[ft.ControlEvent], None] | None = None,
     ) -> ft.Container:
         """Create a financial card for manual payments."""
         date_dt = payment.processing_date or payment.date
         date_str = date_dt.strftime("%d.%m.%Y") if date_dt else ""
-
-        subtitle_parts: list[str] = []
-        if payment.rental:
-            car_label = payment.rental.car.name if payment.rental.car else "—"
-            tenant_label = (
-                payment.rental.tenant.name if payment.rental.tenant else "—"
-            )
-            subtitle_parts.append(
-                f"{localization.rental} #{payment.rental.id} • {car_label} — {tenant_label}"
-            )
-        elif payment.car:
-            subtitle_parts.append(f"{localization.car}: {payment.car.name}")
-        elif payment.tenant:
-            subtitle_parts.append(f"{localization.tenants}: {payment.tenant.name}")
+        link_label = self._format_payment_link_label(payment)
 
         body_controls: list[ft.Control] = [
             ft.Row(
@@ -932,10 +954,10 @@ class Builder:
             ),
         ]
 
-        if subtitle_parts:
+        if link_label:
             body_controls.append(
                 ft.Text(
-                    " • ".join(subtitle_parts),
+                    link_label,
                     size=13,
                     weight=ft.FontWeight.W_500,
                     color=ft.Colors.ON_SURFACE,
@@ -957,6 +979,7 @@ class Builder:
             padding=12,
             border_radius=10,
             border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            on_click=on_click,
         )
 
     @staticmethod
@@ -1015,82 +1038,104 @@ class Builder:
         payment_type: str,
         formatted_amount: str,
         text_color: ft.ColorValue,
+        *,
+        on_click: Callable[[ft.ControlEvent], None] | None = None,
     ) -> ft.Container:
         """Create a financial card displaying bank statement metadata."""
         op_date_str = (
             payment.operation_date.strftime("%d.%m.%Y %H:%M")
             if payment.operation_date
-            else ""
+            else (payment.date.strftime("%d.%m.%Y") if payment.date else "")
         )
+        link_label = self._format_payment_link_label(payment)
 
-        return ft.Container(
-            content=ft.Column(
+        body_controls: list[ft.Control] = [
+            ft.Row(
                 [
                     ft.Row(
                         [
-                            ft.Row(
-                                [
-                                    ft.Text(
-                                        f"{payment_type}{formatted_amount}",
-                                        size=16,
-                                        weight=ft.FontWeight.BOLD,
-                                        color=text_color,
-                                    ),
-                                    ft.Text(
-                                        localization.currency,
-                                        size=14,
-                                        color=ft.Colors.ON_SECONDARY_CONTAINER,
-                                    ),
-                                ],
-                                spacing=5,
+                            ft.Text(
+                                f"{payment_type}{formatted_amount}",
+                                size=16,
+                                weight=ft.FontWeight.BOLD,
+                                color=text_color,
                             ),
-                            ft.Row(
-                                [
-                                    ft.Icon(
-                                        ft.Icons.ACCOUNT_BALANCE,
-                                        size=14,
-                                        color=ft.Colors.ON_SECONDARY_CONTAINER,
-                                    ),
-                                    ft.Text(
-                                        localization.sberbank,
-                                        size=12,
-                                        color=ft.Colors.ON_SECONDARY_CONTAINER,
-                                    ),
-                                ],
-                                spacing=2,
+                            ft.Text(
+                                localization.currency,
+                                size=14,
+                                color=ft.Colors.ON_SECONDARY_CONTAINER,
                             ),
                         ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    ),
-                    ft.Text(
-                        payment.description or localization.no_description,
-                        size=14,
-                        max_lines=2,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                        color=ft.Colors.ON_SECONDARY_CONTAINER,
+                        spacing=5,
                     ),
                     ft.Row(
                         [
-                            ft.Text(
-                                payment.category or "",
-                                size=12,
-                                color=ft.Colors.ON_SURFACE_VARIANT,
+                            ft.Icon(
+                                ft.Icons.ACCOUNT_BALANCE,
+                                size=14,
+                                color=ft.Colors.ON_SECONDARY_CONTAINER,
                             ),
                             ft.Text(
-                                op_date_str,
+                                localization.sberbank,
                                 size=12,
-                                color=ft.Colors.ON_SURFACE_VARIANT,
+                                color=ft.Colors.ON_SECONDARY_CONTAINER,
                             ),
                         ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        spacing=2,
                     ),
                 ],
-                spacing=5,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             ),
+            ft.Text(
+                payment.description or localization.no_description,
+                size=14,
+                max_lines=2,
+                overflow=ft.TextOverflow.ELLIPSIS,
+                color=ft.Colors.ON_SECONDARY_CONTAINER,
+            ),
+        ]
+        if link_label:
+            body_controls.append(
+                ft.Text(
+                    link_label,
+                    size=13,
+                    weight=ft.FontWeight.W_500,
+                    color=ft.Colors.ON_SURFACE,
+                )
+            )
+        if payment.notes:
+            body_controls.append(
+                ft.Text(
+                    f"{localization.notes}: {payment.notes}",
+                    size=12,
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                )
+            )
+        body_controls.append(
+            ft.Row(
+                [
+                    ft.Text(
+                        payment.category or "",
+                        size=12,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    ),
+                    ft.Text(
+                        op_date_str,
+                        size=12,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    ),
+                ],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            )
+        )
+
+        return ft.Container(
+            content=ft.Column(body_controls, spacing=5),
             bgcolor=ft.Colors.SECONDARY_CONTAINER,
             padding=10,
             border_radius=8,
             border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            on_click=on_click,
         )
 
     def create_rental_card(self, rental: Rental) -> ft.Container:

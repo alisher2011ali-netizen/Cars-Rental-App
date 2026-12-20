@@ -1039,6 +1039,8 @@ class FinanceBuilder(Builder):
             on_ops_page_change
         )
 
+        on_card_click: Callable[[Payment], None] | None = None
+
         def render_operations_page() -> None:
             items, total_count, db_total_count = self._load_payments_page(
                 page=int(ops_state["page"]),
@@ -1055,7 +1057,9 @@ class FinanceBuilder(Builder):
             payments_cards_col.controls.clear()
             if items:
                 for p in items:
-                    payments_cards_col.controls.append(self.create_payment_card(p))
+                    payments_cards_col.controls.append(
+                        self.create_payment_card(p, on_click=on_card_click)
+                    )
             elif db_total_count == 0:
                 payments_cards_col.controls.append(
                     build_empty_operations_box(
@@ -1177,21 +1181,49 @@ class FinanceBuilder(Builder):
         )
 
         if is_mobile:
+            render_operations_page()
             operations_tab_content: ft.Control = operations_list_panel
         else:
+            right_panel_col = ft.Column(scroll=ft.ScrollMode.AUTO)
+
+            def show_create_in_right_panel() -> None:
+                right_panel_col.controls = [
+                    self.build_payment_form(on_saved=on_desktop_saved)
+                ]
 
             def on_desktop_saved() -> None:
                 self.page.overlay.append(self.get_complete_snack_bar())
                 ops_state["page"] = 1
                 refresh_all_panels()
 
+            def on_desktop_edit_done() -> None:
+                self.page.overlay.append(self.get_complete_snack_bar())
+                show_create_in_right_panel()
+                refresh_all_panels()
+
+            def on_desktop_edit_cancel() -> None:
+                show_create_in_right_panel()
+                self.page.update()
+
+            def open_edit_in_right_panel(payment: Payment) -> None:
+                right_panel_col.controls = [
+                    self.build_payment_form(
+                        payment_id=payment.id,
+                        on_saved=on_desktop_edit_done,
+                        on_deleted=on_desktop_edit_done,
+                        on_cancel=on_desktop_edit_cancel,
+                    )
+                ]
+                self.page.update()
+
+            on_card_click = open_edit_in_right_panel
+            show_create_in_right_panel()
+            render_operations_page()
+
             right_panel = ft.Container(
                 width=420,
                 padding=ft.Padding.only(right=16, top=12, bottom=12),
-                content=ft.Column(
-                    scroll=ft.ScrollMode.AUTO,
-                    controls=[self.build_payment_form(on_saved=on_desktop_saved)],
-                ),
+                content=right_panel_col,
             )
 
             operations_tab_content = ft.Row(
@@ -1295,17 +1327,85 @@ class FinanceBuilder(Builder):
             ],
         )
 
+    def build_edit_payment_view(self, payment_id: int) -> ft.View:
+        """Build the standalone payment editing/deleting view."""
+
+        async def on_done() -> None:
+            self.page.overlay.append(self.get_complete_snack_bar())
+            await self.go_back(None)
+
+        form = self.build_payment_form(
+            payment_id=payment_id,
+            on_saved=on_done,
+            on_deleted=on_done,
+        )
+
+        return ft.View(
+            route=f"/payments/{payment_id}",
+            appbar=ft.AppBar(
+                leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
+                title=ft.Text(
+                    f"Операция #{payment_id}",
+                    size=22,
+                    weight=ft.FontWeight.BOLD,
+                ),
+            ),
+            navigation_bar=self.get_nav_bar(3),
+            scroll=ft.ScrollMode.AUTO,
+            controls=[
+                ft.Container(
+                    content=form,
+                    padding=16,
+                    alignment=ft.Alignment.TOP_CENTER,
+                )
+            ],
+        )
+
     def build_payment_form(
         self,
         *,
+        payment_id: int | None = None,
         initial_rental_id: int | None = None,
         initial_type: str = "income",
         initial_car_id: int | None = None,
         initial_tenant_id: int | None = None,
         on_saved: Callable[[], Awaitable[None] | None] | None = None,
+        on_deleted: Callable[[], Awaitable[None] | None] | None = None,
+        on_cancel: Callable[[], Awaitable[None] | None] | None = None,
     ) -> ft.Container:
-        """Build a reusable income/expense form with BottomSheet pickers and smart hints."""
+        """Build a reusable income/expense form supporting creation, editing, and deletion."""
         with session_factory() as db:
+            editing_payment = (
+                db.get(Payment, payment_id) if payment_id is not None else None
+            )
+            if payment_id is not None and editing_payment is None:
+                return ft.Container(
+                    padding=16,
+                    border_radius=14,
+                    bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                    border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                    content=ft.Column(
+                        spacing=10,
+                        controls=[
+                            ft.Text(
+                                "Операция не найдена",
+                                size=16,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            *(
+                                [
+                                    ft.OutlinedButton(
+                                        "Закрыть",
+                                        on_click=lambda _: on_cancel(),
+                                    )
+                                ]
+                                if on_cancel is not None
+                                else []
+                            ),
+                        ],
+                    ),
+                )
+
             rentals_raw = db.scalars(
                 select(Rental)
                 .options(
@@ -1329,6 +1429,19 @@ class FinanceBuilder(Builder):
                     .order_by(Tenant.name.asc())
                 ).all()
             )
+            if editing_payment is not None:
+                if editing_payment.car_id is not None and all(
+                    c.id != editing_payment.car_id for c in cars_list
+                ):
+                    linked_car = db.get(Car, editing_payment.car_id)
+                    if linked_car is not None:
+                        cars_list.append(linked_car)
+                if editing_payment.tenant_id is not None and all(
+                    t.id != editing_payment.tenant_id for t in tenants_list
+                ):
+                    linked_tenant = db.get(Tenant, editing_payment.tenant_id)
+                    if linked_tenant is not None:
+                        tenants_list.append(linked_tenant)
 
         status_priority = {
             RentalStatus.active: 0,
@@ -1381,32 +1494,78 @@ class FinanceBuilder(Builder):
         cars_by_id = {c.id: c for c in cars_list}
         tenants_by_id = {t.id: t for t in tenants_list}
 
-        init_type = (
-            "expense"
-            if initial_type == "expense"
-            or initial_car_id is not None
-            or initial_tenant_id is not None
-            else "income"
-        )
-        init_target = "general"
-        init_car_id: int | None = None
-        init_tenant_id: int | None = None
-        if initial_car_id is not None and initial_car_id in cars_by_id:
-            init_target = "car"
-            init_car_id = initial_car_id
-        elif initial_tenant_id is not None and initial_tenant_id in tenants_by_id:
-            init_target = "tenant"
-            init_tenant_id = initial_tenant_id
+        is_edit = editing_payment is not None
+        is_parsed_edit = bool(editing_payment and editing_payment.is_parsed)
+
+        if editing_payment is not None:
+            init_type = (
+                "income"
+                if editing_payment.type == PaymentType.income
+                else "expense"
+            )
+            init_rental_id = (
+                editing_payment.rental_id
+                if editing_payment.rental_id in rental_meta
+                else None
+            )
+            if (
+                editing_payment.car_id is not None
+                and editing_payment.car_id in cars_by_id
+            ):
+                init_target = "car"
+                init_car_id = editing_payment.car_id
+                init_tenant_id = None
+            elif (
+                editing_payment.tenant_id is not None
+                and editing_payment.tenant_id in tenants_by_id
+            ):
+                init_target = "tenant"
+                init_car_id = None
+                init_tenant_id = editing_payment.tenant_id
+            else:
+                init_target = "general"
+                init_car_id = None
+                init_tenant_id = None
+            init_proc_dt = (
+                editing_payment.processing_date
+                or editing_payment.date
+                or datetime.now()
+            )
+            init_amount_str = self._format_money(abs(editing_payment.amount))
+            init_category_str = editing_payment.category or ""
+            init_notes_str = editing_payment.notes or ""
+        else:
+            init_type = (
+                "expense"
+                if initial_type == "expense"
+                or initial_car_id is not None
+                or initial_tenant_id is not None
+                else "income"
+            )
+            init_rental_id = (
+                initial_rental_id if initial_rental_id in rental_meta else None
+            )
+            init_target = "general"
+            init_car_id = None
+            init_tenant_id = None
+            if initial_car_id is not None and initial_car_id in cars_by_id:
+                init_target = "car"
+                init_car_id = initial_car_id
+            elif initial_tenant_id is not None and initial_tenant_id in tenants_by_id:
+                init_target = "tenant"
+                init_tenant_id = initial_tenant_id
+            init_proc_dt = datetime.now()
+            init_amount_str = ""
+            init_category_str = ""
+            init_notes_str = ""
 
         state: dict[str, object] = {
             "type": init_type,
-            "rental_id": initial_rental_id
-            if initial_rental_id in rental_meta
-            else None,
+            "rental_id": init_rental_id,
             "expense_target": init_target,  # general | car | tenant
             "car_id": init_car_id,
             "tenant_id": init_tenant_id,
-            "processing_date": datetime.now(),
+            "processing_date": init_proc_dt,
         }
 
         # --- Переключатель Доход / Расход ---
@@ -1420,6 +1579,7 @@ class FinanceBuilder(Builder):
 
         type_toggle = ft.SegmentedButton(
             selected=[init_type],
+            disabled=is_parsed_edit,
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
@@ -1442,6 +1602,8 @@ class FinanceBuilder(Builder):
         amount_input = ft.TextField(
             label=localization.amount,
             hint_text="0.00",
+            value=init_amount_str,
+            disabled=is_parsed_edit,
             expand=True,
         )
 
@@ -1464,6 +1626,7 @@ class FinanceBuilder(Builder):
         date_btn = ft.OutlinedButton(
             f"{state['processing_date']:%d.%m.%Y}",
             icon=ft.Icons.CALENDAR_TODAY,
+            disabled=is_parsed_edit,
             on_click=lambda _: self.page.show_dialog(date_picker),
         )
 
@@ -1522,20 +1685,22 @@ class FinanceBuilder(Builder):
                     f"Остаток: {rem_str} {cur}"
                 )
                 rental_chips_row.controls.clear()
-                if m["price"] > 0:
-                    rental_chips_row.controls.append(
-                        ft.Chip(
-                            label=ft.Text(f"Тариф {price_str} {cur}"),
-                            on_click=lambda _, v=m["price"]: apply_quick_amount(v),
+                rental_chips_row.visible = not is_parsed_edit
+                if not is_parsed_edit:
+                    if m["price"] > 0:
+                        rental_chips_row.controls.append(
+                            ft.Chip(
+                                label=ft.Text(f"Тариф {price_str} {cur}"),
+                                on_click=lambda _, v=m["price"]: apply_quick_amount(v),
+                            )
                         )
-                    )
-                if m["remaining"] > 0:
-                    rental_chips_row.controls.append(
-                        ft.Chip(
-                            label=ft.Text(f"Остаток {rem_str} {cur}"),
-                            on_click=lambda _, v=m["remaining"]: apply_quick_amount(v),
+                    if m["remaining"] > 0:
+                        rental_chips_row.controls.append(
+                            ft.Chip(
+                                label=ft.Text(f"Остаток {rem_str} {cur}"),
+                                on_click=lambda _, v=m["remaining"]: apply_quick_amount(v),
+                            )
                         )
-                    )
                 rental_hint_box.visible = True
             else:
                 rental_title_text.value = "Без привязки к аренде"
@@ -1720,6 +1885,7 @@ class FinanceBuilder(Builder):
         category_input = ft.TextField(
             label="Категория",
             hint_text="Выберите выше или введите свою",
+            value=init_category_str,
         )
         category_chips_row = ft.Row(wrap=True, spacing=6)
 
@@ -1843,6 +2009,7 @@ class FinanceBuilder(Builder):
 
         notes_input = ft.TextField(
             label=localization.notes,
+            value=init_notes_str,
             multiline=True,
             min_lines=1,
             max_lines=3,
@@ -1869,20 +2036,23 @@ class FinanceBuilder(Builder):
         )
 
         async def save_payment(e: ft.ControlEvent) -> None:
-            raw_amount = (amount_input.value or "").strip().replace(",", ".")
-            try:
-                amount_value = Decimal(raw_amount)
-            except InvalidOperation:
-                amount_value = Decimal(0)
+            if not is_parsed_edit:
+                raw_amount = (amount_input.value or "").strip().replace(",", ".")
+                try:
+                    amount_value = Decimal(raw_amount)
+                except InvalidOperation:
+                    amount_value = Decimal(0)
 
-            if not raw_amount or amount_value <= 0:
-                logger.warning(
-                    f"Payment creation rejected: invalid amount '{amount_input.value}'."
-                )
-                error_text.value = f"{localization.invalid_input_greater_than_zero}"
-                error_container.visible = True
-                self.page.update()
-                return
+                if not raw_amount or amount_value <= 0:
+                    logger.warning(
+                        f"Payment save rejected: invalid amount '{amount_input.value}'."
+                    )
+                    error_text.value = f"{localization.invalid_input_greater_than_zero}"
+                    error_container.visible = True
+                    self.page.update()
+                    return
+            else:
+                amount_value = abs(editing_payment.amount)
 
             error_container.visible = False
             is_income = state["type"] == "income"
@@ -1899,44 +2069,72 @@ class FinanceBuilder(Builder):
 
             try:
                 with session_factory() as db:
-                    new_payment = Payment(
-                        rental_id=rental_id,
-                        car_id=car_id,
-                        tenant_id=tenant_id,
-                        amount=amount_value,
-                        type=payment_type,
-                        date=proc_dt,
-                        processing_date=proc_dt,
-                        category=category_val,
-                        notes=notes_val,
-                        is_parsed=False,
-                    )
-                    db.add(new_payment)
-                    db.commit()
-                    db.refresh(new_payment)
-
-                logger.info(
-                    f"New PAYMENT created. ID: {new_payment.id} type={payment_type.value} "
-                    f"amount={amount_value} rental_id={rental_id} car_id={car_id} "
-                    f"tenant_id={tenant_id} category={category_val!r}"
-                )
+                    if is_edit:
+                        db_payment = db.get(Payment, payment_id)
+                        if db_payment is None:
+                            logger.warning(f"Payment ID={payment_id} not found during update.")
+                            error_text.value = "Операция не найдена."
+                            error_container.visible = True
+                            self.page.update()
+                            return
+                        if not db_payment.is_parsed:
+                            db_payment.amount = amount_value
+                            db_payment.type = payment_type
+                            db_payment.date = proc_dt
+                            db_payment.processing_date = proc_dt
+                        if not (db_payment.is_parsed and is_income):
+                            db_payment.category = category_val
+                        db_payment.rental_id = rental_id
+                        db_payment.car_id = car_id
+                        db_payment.tenant_id = tenant_id
+                        db_payment.notes = notes_val
+                        db.commit()
+                        logger.info(
+                            f"PAYMENT updated. ID: {db_payment.id} is_parsed={db_payment.is_parsed} "
+                            f"rental_id={rental_id} car_id={car_id} tenant_id={tenant_id} "
+                            f"category={db_payment.category!r}"
+                        )
+                    else:
+                        new_payment = Payment(
+                            rental_id=rental_id,
+                            car_id=car_id,
+                            tenant_id=tenant_id,
+                            amount=amount_value,
+                            type=payment_type,
+                            date=proc_dt,
+                            processing_date=proc_dt,
+                            category=category_val,
+                            notes=notes_val,
+                            is_parsed=False,
+                        )
+                        db.add(new_payment)
+                        db.commit()
+                        db.refresh(new_payment)
+                        logger.info(
+                            f"New PAYMENT created. ID: {new_payment.id} type={payment_type.value} "
+                            f"amount={amount_value} rental_id={rental_id} car_id={car_id} "
+                            f"tenant_id={tenant_id} category={category_val!r}"
+                        )
             except Exception:
-                logger.exception("Failed to create new payment.")
+                logger.exception(
+                    f"Failed to {'update' if is_edit else 'create'} payment."
+                )
                 error_text.value = "Не удалось сохранить операцию."
                 error_container.visible = True
                 self.page.update()
                 return
 
-            if is_income and rental_id is not None and rental_id in rental_meta:
-                m = rental_meta[rental_id]
-                m["paid"] = m["paid"] + amount_value
-                m["remaining"] = max(Decimal(0), m["remaining"] - amount_value)
-                refresh_rental_display()
+            if not is_edit:
+                if is_income and rental_id is not None and rental_id in rental_meta:
+                    m = rental_meta[rental_id]
+                    m["paid"] = m["paid"] + amount_value
+                    m["remaining"] = max(Decimal(0), m["remaining"] - amount_value)
+                    refresh_rental_display()
 
-            amount_input.value = ""
-            notes_input.value = ""
-            category_input.value = ""
-            refresh_category_chips()
+                amount_input.value = ""
+                notes_input.value = ""
+                category_input.value = ""
+                refresh_category_chips()
 
             if on_saved is not None:
                 res = on_saved()
@@ -1949,6 +2147,130 @@ class FinanceBuilder(Builder):
             on_click=save_payment,
         )
 
+        delete_button: ft.Control = ft.Container()
+        if is_edit:
+
+            def open_delete_dialog(e: ft.ControlEvent) -> None:
+                def close_dialog(ev: ft.ControlEvent) -> None:
+                    del_dialog.open = False
+                    self.page.update()
+
+                async def confirm_delete(ev: ft.ControlEvent) -> None:
+                    del_dialog.open = False
+                    try:
+                        with session_factory() as db:
+                            db_payment = db.get(Payment, payment_id)
+                            if db_payment is not None:
+                                db.delete(db_payment)
+                                db.commit()
+                                logger.info(
+                                    f"PAYMENT deleted permanently. ID: {payment_id} "
+                                    f"is_parsed={is_parsed_edit}"
+                                )
+                            else:
+                                logger.warning(
+                                    f"Payment ID={payment_id} not found during deletion."
+                                )
+                    except Exception:
+                        logger.exception(f"Failed to delete payment ID={payment_id}.")
+                        error_text.value = "Не удалось удалить операцию."
+                        error_container.visible = True
+                        self.page.update()
+                        return
+
+                    cb = on_deleted or on_saved
+                    if cb is not None:
+                        res = cb()
+                        if inspect.isawaitable(res):
+                            await res
+
+                del_msg = (
+                    "Операция из выписки Сбербанка будет удалена. При повторной загрузке "
+                    "выписки за этот период она может добавиться снова."
+                    if is_parsed_edit
+                    else "Операция будет удалена из базы данных безвозвратно."
+                )
+                del_dialog = ft.AlertDialog(
+                    title=ft.Text("Удалить операцию?"),
+                    content=ft.Text(del_msg),
+                    actions=[
+                        ft.TextButton(localization.back, on_click=close_dialog),
+                        ft.TextButton(
+                            localization.delete,
+                            on_click=confirm_delete,
+                            style=ft.ButtonStyle(color=ft.Colors.ERROR),
+                        ),
+                    ],
+                )
+                if del_dialog not in self.page.overlay:
+                    self.page.overlay.append(del_dialog)
+                del_dialog.open = True
+                self.page.update()
+
+            delete_button = ft.OutlinedButton(
+                localization.delete,
+                icon=ft.Icons.DELETE_OUTLINE,
+                on_click=open_delete_dialog,
+            )
+
+        form_title_row = ft.Row(
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Text(
+                    f"✏️ Операция #{payment_id}"
+                    if is_edit
+                    else f"💰 {localization.new_operation}",
+                    size=20,
+                    weight=ft.FontWeight.BOLD,
+                    expand=True,
+                ),
+                *(
+                    [
+                        ft.IconButton(
+                            ft.Icons.CLOSE,
+                            tooltip=localization.cancel,
+                            on_click=lambda _: on_cancel(),
+                        )
+                    ]
+                    if on_cancel is not None
+                    else []
+                ),
+            ],
+        )
+
+        parsed_banner_controls: list[ft.Control] = []
+        if is_parsed_edit and editing_payment is not None:
+            desc_line = (
+                f"\n{editing_payment.description}"
+                if editing_payment.description
+                else ""
+            )
+            parsed_banner_controls.append(
+                ft.Container(
+                    padding=10,
+                    border_radius=10,
+                    bgcolor=ft.Colors.SECONDARY_CONTAINER,
+                    content=ft.Row(
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.ACCOUNT_BALANCE,
+                                size=18,
+                                color=ft.Colors.ON_SECONDARY_CONTAINER,
+                            ),
+                            ft.Text(
+                                f"Выписка Сбербанка (сумма и дата зафиксированы){desc_line}",
+                                size=12,
+                                color=ft.Colors.ON_SECONDARY_CONTAINER,
+                                expand=True,
+                            ),
+                        ],
+                    ),
+                )
+            )
+
         return ft.Container(
             padding=16,
             border_radius=14,
@@ -1957,11 +2279,8 @@ class FinanceBuilder(Builder):
             content=ft.Column(
                 spacing=12,
                 controls=[
-                    ft.Text(
-                        f"💰 {localization.new_operation}",
-                        size=20,
-                        weight=ft.FontWeight.BOLD,
-                    ),
+                    form_title_row,
+                    *parsed_banner_controls,
                     type_toggle,
                     ft.Row(
                         spacing=8,
@@ -1973,8 +2292,16 @@ class FinanceBuilder(Builder):
                     notes_input,
                     error_container,
                     ft.Row(
-                        alignment=ft.MainAxisAlignment.END,
-                        controls=[save_button],
+                        alignment=(
+                            ft.MainAxisAlignment.SPACE_BETWEEN
+                            if is_edit
+                            else ft.MainAxisAlignment.END
+                        ),
+                        controls=(
+                            [delete_button, save_button]
+                            if is_edit
+                            else [save_button]
+                        ),
                     ),
                 ],
             ),
