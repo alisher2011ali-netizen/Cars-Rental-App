@@ -1,7 +1,7 @@
 import inspect
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 
 import flet as ft
@@ -53,6 +53,695 @@ class FinanceBuilder(Builder):
     """Build UI views for PAYMENTS."""
 
     @staticmethod
+    def resolve_period_bounds(
+        period_key: str,
+        custom_start: date | None = None,
+        custom_end: date | None = None,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[datetime | None, datetime | None]:
+        """Return inclusive (start_dt, end_dt) bounds for a calculator period filter."""
+        ref = now or datetime.now()
+        if period_key == "this_month":
+            start_dt = ref.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            end_dt = ref.replace(hour=23, minute=59, second=59, microsecond=999999)
+            return start_dt, end_dt
+        if period_key == "prev_month":
+            first_this_month = ref.replace(
+                day=1, hour=0, minute=0, second=0, microsecond=0
+            )
+            last_prev_day = (first_this_month - timedelta(days=1)).date()
+            first_prev_day = last_prev_day.replace(day=1)
+            return (
+                datetime.combine(first_prev_day, time.min),
+                datetime.combine(last_prev_day, time.max),
+            )
+        if period_key == "custom" and (
+            custom_start is not None or custom_end is not None
+        ):
+            s_date = custom_start or custom_end
+            e_date = custom_end or custom_start
+            assert s_date is not None and e_date is not None
+            if s_date > e_date:
+                s_date, e_date = e_date, s_date
+            return (
+                datetime.combine(s_date, time.min),
+                datetime.combine(e_date, time.max),
+            )
+        return None, None
+
+    @staticmethod
+    def calculate_finances_summary(
+        payments: list[Payment],
+        *,
+        mode: str = "all",
+        entity_id: int | None = None,
+        start_dt: datetime | None = None,
+        end_dt: datetime | None = None,
+    ) -> dict[str, object]:
+        """Aggregate incomes, expenses, net profit, and expense categories for a slice."""
+        matched: list[Payment] = []
+        total_income = Decimal(0)
+        total_expense = Decimal(0)
+        income_count = 0
+        expense_count = 0
+        cat_totals: dict[str, tuple[Decimal, int]] = {}
+
+        if mode in ("car", "tenant") and entity_id is None:
+            return {
+                "matched_payments": matched,
+                "total_income": total_income,
+                "total_expense": total_expense,
+                "net_profit": Decimal(0),
+                "income_count": 0,
+                "expense_count": 0,
+                "expense_by_category": [],
+            }
+
+        for p in payments:
+            if mode == "car":
+                belongs = p.car_id == entity_id or (
+                    p.rental is not None and p.rental.car_id == entity_id
+                )
+                if not belongs:
+                    continue
+            elif mode == "tenant":
+                belongs = p.tenant_id == entity_id or (
+                    p.rental is not None and p.rental.tenant_id == entity_id
+                )
+                if not belongs:
+                    continue
+
+            eff_dt = p.processing_date or p.date
+            if start_dt is not None and eff_dt < start_dt:
+                continue
+            if end_dt is not None and eff_dt > end_dt:
+                continue
+
+            matched.append(p)
+            amt = abs(p.amount or Decimal(0))
+            if p.type == PaymentType.income:
+                total_income += amt
+                income_count += 1
+            else:
+                total_expense += amt
+                expense_count += 1
+                cat_name = (p.category or "").strip() or "Без категории"
+                prev_sum, prev_cnt = cat_totals.get(cat_name, (Decimal(0), 0))
+                cat_totals[cat_name] = (prev_sum + amt, prev_cnt + 1)
+
+        expense_by_category = sorted(
+            [(name, tot, cnt) for name, (tot, cnt) in cat_totals.items()],
+            key=lambda item: (-item[1], item[0]),
+        )
+
+        return {
+            "matched_payments": matched,
+            "total_income": total_income,
+            "total_expense": total_expense,
+            "net_profit": total_income - total_expense,
+            "income_count": income_count,
+            "expense_count": expense_count,
+            "expense_by_category": expense_by_category,
+        }
+
+    def _open_entity_picker_sheet(
+        self,
+        target: str,
+        cars_list: list[Car],
+        tenants_list: list[Tenant],
+        on_selected: Callable[[int], None],
+    ) -> None:
+        """Open a searchable BottomSheet to choose either a Car or a Tenant."""
+        is_car = target == "car"
+        list_col = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
+
+        def select_item(item_id: int) -> None:
+            on_selected(item_id)
+            self.page.pop_dialog()
+            self.page.update()
+
+        def render_items(query: str = "") -> None:
+            q = query.strip().lower()
+            list_col.controls.clear()
+            if is_car:
+                for car in cars_list:
+                    blob = f"{car.name} {car.plate_number or ''}".lower()
+                    if q and q not in blob:
+                        continue
+                    plate = f" ({car.plate_number})" if car.plate_number else ""
+                    list_col.controls.append(
+                        ft.Container(
+                            padding=12,
+                            border_radius=10,
+                            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                            on_click=lambda _, cid=car.id: select_item(cid),
+                            content=ft.Text(
+                                f"{car.name}{plate}",
+                                weight=ft.FontWeight.W_600,
+                            ),
+                        )
+                    )
+            else:
+                for tenant in tenants_list:
+                    blob = f"{tenant.name} {tenant.phone_number}".lower()
+                    if q and q not in blob:
+                        continue
+                    list_col.controls.append(
+                        ft.Container(
+                            padding=12,
+                            border_radius=10,
+                            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                            on_click=lambda _, tid=tenant.id: select_item(tid),
+                            content=ft.Text(
+                                f"{tenant.name} ({tenant.phone_number})",
+                                weight=ft.FontWeight.W_600,
+                            ),
+                        )
+                    )
+            if not list_col.controls:
+                list_col.controls.append(
+                    ft.Text(
+                        "Ничего не найдено",
+                        size=13,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    )
+                )
+
+        search_field = ft.TextField(
+            hint_text="Поиск...",
+            prefix_icon=ft.Icons.SEARCH,
+            on_change=lambda ev: (
+                render_items(ev.control.value or ""),
+                list_col.update(),
+            ),
+        )
+        render_items()
+
+        sheet = ft.BottomSheet(
+            content=ft.Container(
+                height=380,
+                padding=16,
+                content=ft.Column(
+                    spacing=12,
+                    controls=[
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(
+                                    "Выбор автомобиля" if is_car else "Выбор водителя",
+                                    size=18,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                ft.IconButton(
+                                    ft.Icons.CLOSE,
+                                    on_click=lambda _: self.page.pop_dialog(),
+                                ),
+                            ],
+                        ),
+                        search_field,
+                        list_col,
+                    ],
+                ),
+            )
+        )
+        self.page.show_dialog(sheet)
+
+    def build_calculator_tab(
+        self, initial_payments: list[Payment] | None = None
+    ) -> tuple[ft.Container, Callable[[], None]]:
+        """Build the interactive financial calculator tab and its refresh callback."""
+        with session_factory() as db:
+            cars_list = list(
+                db.scalars(
+                    select(Car)
+                    .where(Car.status != CarStatus.archived)
+                    .order_by(Car.name.asc())
+                ).all()
+            )
+            tenants_list = list(
+                db.scalars(
+                    select(Tenant)
+                    .where(Tenant.is_archived == False)  # noqa: E712
+                    .order_by(Tenant.name.asc())
+                ).all()
+            )
+
+        cars_by_id = {c.id: c for c in cars_list}
+        tenants_by_id = {t.id: t for t in tenants_list}
+        payments_cache: list[Payment] = (
+            list(initial_payments)
+            if initial_payments is not None
+            else self._load_payments()
+        )
+
+        now = datetime.now()
+        calc_state: dict[str, object] = {
+            "mode": "all",  # all | car | tenant
+            "car_id": None,
+            "tenant_id": None,
+            "period": "all",  # all | this_month | prev_month | custom
+            "start_date": now.replace(day=1).date(),
+            "end_date": now.date(),
+        }
+
+        entity_title_text = ft.Text(
+            "Выберите объект",
+            size=14,
+            weight=ft.FontWeight.W_600,
+        )
+
+        def refresh_entity_label() -> None:
+            mode = calc_state["mode"]
+            if mode == "car":
+                entity_selector.visible = True
+                cid = calc_state["car_id"]
+                if cid is not None and cid in cars_by_id:
+                    car = cars_by_id[cid]
+                    plate = f" ({car.plate_number})" if car.plate_number else ""
+                    entity_title_text.value = f"{localization.car}: {car.name}{plate}"
+                else:
+                    entity_title_text.value = "Выберите автомобиль"
+            elif mode == "tenant":
+                entity_selector.visible = True
+                tid = calc_state["tenant_id"]
+                if tid is not None and tid in tenants_by_id:
+                    t = tenants_by_id[tid]
+                    entity_title_text.value = f"Водитель: {t.name}"
+                else:
+                    entity_title_text.value = "Выберите водителя"
+            else:
+                entity_selector.visible = False
+
+        def on_entity_picked(item_id: int) -> None:
+            mode = calc_state["mode"]
+            if mode == "car":
+                calc_state["car_id"] = item_id
+                calc_state["tenant_id"] = None
+            elif mode == "tenant":
+                calc_state["tenant_id"] = item_id
+                calc_state["car_id"] = None
+            logger.info(f"Calculator entity changed: mode={mode} entity_id={item_id}")
+            refresh_entity_label()
+            render_results()
+
+        entity_selector = ft.Container(
+            visible=False,
+            padding=12,
+            border_radius=10,
+            bgcolor=ft.Colors.SURFACE_CONTAINER,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            on_click=lambda _: self._open_entity_picker_sheet(
+                str(calc_state["mode"]),
+                cars_list,
+                tenants_list,
+                on_entity_picked,
+            ),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                controls=[
+                    entity_title_text,
+                    ft.Icon(
+                        ft.Icons.CHEVRON_RIGHT,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    ),
+                ],
+            ),
+        )
+
+        # --- Переключатель Все / Машина / Водитель ---
+        def on_mode_change(e: ft.ControlEvent) -> None:
+            mode = next(iter(e.control.selected), "all")
+            calc_state["mode"] = mode
+            logger.info(f"Calculator mode switched to '{mode}'.")
+            refresh_entity_label()
+            render_results()
+            self.page.update()
+
+        mode_toggle = ft.SegmentedButton(
+            selected=["all"],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            on_change=on_mode_change,
+            segments=[
+                ft.Segment(value="all", label=ft.Text("Все")),
+                ft.Segment(value="car", label=ft.Text("Машина")),
+                ft.Segment(value="tenant", label=ft.Text("Водитель")),
+            ],
+        )
+
+        # --- Выбор периода ---
+        start_btn = ft.OutlinedButton(
+            f"С: {calc_state['start_date']:%d.%m.%Y}",
+            icon=ft.Icons.DATE_RANGE,
+        )
+        end_btn = ft.OutlinedButton(
+            f"По: {calc_state['end_date']:%d.%m.%Y}",
+            icon=ft.Icons.DATE_RANGE,
+        )
+
+        def on_start_picked(e: ft.ControlEvent) -> None:
+            if e.control.value:
+                picked = e.control.value
+                d = picked.date() if isinstance(picked, datetime) else picked
+                calc_state["start_date"] = d
+                start_btn.content = f"С: {d:%d.%m.%Y}"
+                logger.info(f"Calculator custom start_date set to {d}.")
+                render_results()
+                self.page.update()
+
+        def on_end_picked(e: ft.ControlEvent) -> None:
+            if e.control.value:
+                picked = e.control.value
+                d = picked.date() if isinstance(picked, datetime) else picked
+                calc_state["end_date"] = d
+                end_btn.content = f"По: {d:%d.%m.%Y}"
+                logger.info(f"Calculator custom end_date set to {d}.")
+                render_results()
+                self.page.update()
+
+        start_picker = ft.DatePicker(
+            value=datetime.combine(calc_state["start_date"], time.min),  # type: ignore[arg-type]
+            on_change=on_start_picked,
+        )
+        end_picker = ft.DatePicker(
+            value=datetime.combine(calc_state["end_date"], time.min),  # type: ignore[arg-type]
+            on_change=on_end_picked,
+        )
+        start_btn.on_click = lambda _: self.page.show_dialog(start_picker)
+        end_btn.on_click = lambda _: self.page.show_dialog(end_picker)
+
+        custom_dates_row = ft.Row(
+            visible=False,
+            wrap=True,
+            spacing=8,
+            controls=[start_btn, end_btn],
+        )
+
+        def on_period_change(e: ft.ControlEvent) -> None:
+            period_key = next(iter(e.control.selected), "all")
+            calc_state["period"] = period_key
+            custom_dates_row.visible = period_key == "custom"
+            logger.info(f"Calculator period changed to '{period_key}'.")
+            render_results()
+            self.page.update()
+
+        period_toggle = ft.SegmentedButton(
+            selected=["all"],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            on_change=on_period_change,
+            segments=[
+                ft.Segment(value="all", label=ft.Text("Всё время")),
+                ft.Segment(value="this_month", label=ft.Text("Этот месяц")),
+                ft.Segment(value="prev_month", label=ft.Text("Прошлый месяц")),
+                ft.Segment(value="custom", label=ft.Text("Период")),
+            ],
+        )
+
+        results_col = ft.Column(spacing=14)
+
+        def build_kpi_card(
+            title: str,
+            amount_text: str,
+            subtitle: str,
+            accent_color: str,
+            icon: str,
+        ) -> ft.Container:
+            return ft.Container(
+                expand=True,
+                padding=14,
+                border_radius=12,
+                bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                content=ft.Column(
+                    spacing=4,
+                    controls=[
+                        ft.Row(
+                            spacing=6,
+                            controls=[
+                                ft.Icon(icon, size=18, color=accent_color),
+                                ft.Text(
+                                    title,
+                                    size=13,
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                ),
+                            ],
+                        ),
+                        ft.Text(
+                            amount_text,
+                            size=20,
+                            weight=ft.FontWeight.BOLD,
+                            color=accent_color,
+                        ),
+                        ft.Text(
+                            subtitle,
+                            size=12,
+                            color=ft.Colors.ON_SURFACE_VARIANT,
+                        ),
+                    ],
+                ),
+            )
+
+        def render_results() -> None:
+            results_col.controls.clear()
+            mode = str(calc_state["mode"])
+            entity_id: int | None = None
+            if mode == "car":
+                entity_id = calc_state["car_id"]  # type: ignore[assignment]
+            elif mode == "tenant":
+                entity_id = calc_state["tenant_id"]  # type: ignore[assignment]
+
+            if mode in ("car", "tenant") and entity_id is None:
+                results_col.controls.append(
+                    ft.Container(
+                        padding=28,
+                        alignment=ft.Alignment.CENTER,
+                        border_radius=12,
+                        bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                        border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                        content=ft.Column(
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=8,
+                            controls=[
+                                ft.Icon(
+                                    ft.Icons.DIRECTIONS_CAR
+                                    if mode == "car"
+                                    else ft.Icons.PERSON_SEARCH,
+                                    size=44,
+                                    color=ft.Colors.PRIMARY,
+                                ),
+                                ft.Text(
+                                    "Нажмите на поле выше и выберите автомобиль"
+                                    if mode == "car"
+                                    else "Нажмите на поле выше и выберите водителя",
+                                    size=14,
+                                    color=ft.Colors.ON_SURFACE_VARIANT,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                            ],
+                        ),
+                    )
+                )
+                return
+
+            try:
+                start_dt, end_dt = self.resolve_period_bounds(
+                    str(calc_state["period"]),
+                    calc_state["start_date"],
+                    calc_state["end_date"],
+                )
+                summary = self.calculate_finances_summary(
+                    payments_cache,
+                    mode=mode,
+                    entity_id=entity_id,
+                    start_dt=start_dt,
+                    end_dt=end_dt,
+                )
+            except Exception:
+                logger.exception("Failed to calculate financial summary.")
+                return
+
+            total_income: Decimal = summary["total_income"]
+            total_expense: Decimal = summary["total_expense"]
+            net_profit: Decimal = summary["net_profit"]
+            income_count: int = summary["income_count"]
+            expense_count: int = summary["expense_count"]
+            categories: list[tuple[str, Decimal, int]] = summary["expense_by_category"]
+            matched_payments: list[Payment] = summary["matched_payments"]
+
+            expense_prefix = "-" if total_expense > 0 else ""
+            profit_prefix = "+" if net_profit > 0 else ""
+            profit_color = ft.Colors.GREEN_600 if net_profit >= 0 else ft.Colors.RED_500
+            results_col.controls.append(
+                ft.ResponsiveRow(
+                    spacing=10,
+                    run_spacing=10,
+                    controls=[
+                        ft.Container(
+                            col={"xs": 12, "sm": 4},
+                            content=build_kpi_card(
+                                localization.income,
+                                f"+{self._format_money(total_income)} {localization.currency}",
+                                f"Операций: {income_count}",
+                                ft.Colors.GREEN_600,
+                                ft.Icons.ARROW_UPWARD,
+                            ),
+                        ),
+                        ft.Container(
+                            col={"xs": 12, "sm": 4},
+                            content=build_kpi_card(
+                                localization.expense,
+                                f"{expense_prefix}{self._format_money(abs(total_expense))} {localization.currency}",
+                                f"Операций: {expense_count}",
+                                ft.Colors.RED_500,
+                                ft.Icons.ARROW_DOWNWARD,
+                            ),
+                        ),
+                        ft.Container(
+                            col={"xs": 12, "sm": 4},
+                            content=build_kpi_card(
+                                "Итог (Прибыль)",
+                                f"{profit_prefix}{self._format_money(net_profit)} {localization.currency}",
+                                f"Всего операций: {income_count + expense_count}",
+                                profit_color,
+                                ft.Icons.ACCOUNT_BALANCE_WALLET,
+                            ),
+                        ),
+                    ],
+                )
+            )
+
+            # Разбивка расходов по категориям
+            cat_rows: list[ft.Control] = []
+            if categories:
+                for cat_name, cat_sum, cat_cnt in categories:
+                    ratio = float(cat_sum / total_expense) if total_expense > 0 else 0.0
+                    pct = round(ratio * 100)
+                    cat_rows.append(
+                        ft.Column(
+                            spacing=4,
+                            controls=[
+                                ft.Row(
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    controls=[
+                                        ft.Text(
+                                            f"{cat_name} ({cat_cnt})",
+                                            size=14,
+                                            weight=ft.FontWeight.W_500,
+                                        ),
+                                        ft.Text(
+                                            f"-{self._format_money(abs(cat_sum))} {localization.currency} ({pct}%)",
+                                            size=14,
+                                            weight=ft.FontWeight.BOLD,
+                                            color=ft.Colors.RED_500,
+                                        ),
+                                    ],
+                                ),
+                                ft.ProgressBar(
+                                    value=ratio,
+                                    color=ft.Colors.RED_400,
+                                    bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+                                ),
+                            ],
+                        )
+                    )
+            else:
+                cat_rows.append(
+                    ft.Text(
+                        "Расходов за выбранный период нет",
+                        size=13,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    )
+                )
+
+            results_col.controls.append(
+                ft.Container(
+                    padding=14,
+                    border_radius=12,
+                    bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                    border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                    content=ft.Column(
+                        spacing=10,
+                        controls=[
+                            ft.Text(
+                                "Разбивка расходов по категориям",
+                                size=16,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            *cat_rows,
+                        ],
+                    ),
+                )
+            )
+
+            # Подходящие операции
+            ops_controls: list[ft.Control] = [
+                ft.Text(
+                    f"Операции за период ({len(matched_payments)})",
+                    size=16,
+                    weight=ft.FontWeight.BOLD,
+                )
+            ]
+            if matched_payments:
+                for p in matched_payments:
+                    ops_controls.append(self.create_payment_card(p))
+            else:
+                ops_controls.append(
+                    ft.Text(
+                        "Операций за выбранный период не найдено",
+                        size=13,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    )
+                )
+            results_col.controls.extend(ops_controls)
+
+        def refresh_calculator() -> None:
+            payments_cache.clear()
+            payments_cache.extend(self._load_payments())
+            render_results()
+
+        render_results()
+
+        calculator_container = ft.Container(
+            expand=True,
+            padding=16,
+            content=ft.Column(
+                spacing=14,
+                scroll=ft.ScrollMode.AUTO,
+                expand=True,
+                controls=[
+                    ft.Container(
+                        padding=14,
+                        border_radius=12,
+                        bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                        border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                        content=ft.Column(
+                            spacing=10,
+                            controls=[
+                                ft.Text(
+                                    "Калькулятор доходов и расходов",
+                                    size=18,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                mode_toggle,
+                                entity_selector,
+                                period_toggle,
+                                custom_dates_row,
+                            ],
+                        ),
+                    ),
+                    results_col,
+                ],
+            ),
+        )
+        return calculator_container, refresh_calculator
+
+    @staticmethod
     def _format_money(value: Decimal) -> str:
         """Format Decimal amount without trailing redundant decimal zeros."""
         text = f"{value:.2f}".rstrip("0").rstrip(".")
@@ -75,7 +764,7 @@ class FinanceBuilder(Builder):
             return list(db.scalars(stmt).all())
 
     def build_finances_view(self) -> ft.View:
-        """Build the payments list view (with a fixed quick-add panel on desktop)."""
+        """Build the finances view with Operations and Calculator tabs."""
         payments_list = self._load_payments()
         is_mobile = (self.page.width or 1024) < 768
 
@@ -97,7 +786,43 @@ class FinanceBuilder(Builder):
             else None
         )
 
+        calculator_tab_content, refresh_calculator = self.build_calculator_tab(
+            payments_list
+        )
         file_picker = ft.FilePicker()
+
+        def build_empty_operations_box(*, show_add_button: bool) -> ft.Container:
+            controls_list: list[ft.Control] = [
+                ft.Icon(
+                    ft.Icons.ATTACH_MONEY,
+                    size=56,
+                    color=ft.Colors.GREY_400,
+                ),
+                ft.Text(
+                    localization.no_operations_history,
+                    size=16,
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            ]
+            if show_add_button:
+                controls_list.append(
+                    ft.Button(
+                        localization.add_operation,
+                        icon=ft.Icons.ADD,
+                        on_click=lambda _: self.page.navigate("/add_payment"),
+                    )
+                )
+            return ft.Container(
+                padding=32,
+                alignment=ft.Alignment.CENTER,
+                expand=True,
+                content=ft.Column(
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=12,
+                    controls=controls_list,
+                ),
+            )
 
         async def pick_pdf_click(e: ft.ControlEvent) -> None:
             try:
@@ -115,7 +840,7 @@ class FinanceBuilder(Builder):
                     if is_mobile:
                         await self.page.push_route("/finances")
                     else:
-                        refresh_payments_list()
+                        refresh_all_panels()
                 else:
                     logger.warning(f"Failed to import statement from '{file.path}'.")
             except Exception:
@@ -132,118 +857,126 @@ class FinanceBuilder(Builder):
 
         if is_mobile:
             if not payments_list:
-                return self.build_not_data_view(
-                    title=ft.Column([title, upload_button]),
-                    icon=ft.Icon(
-                        ft.Icons.ATTACH_MONEY,
-                        size=60,
-                        color=ft.Colors.GREY_400,
-                        align=ft.Alignment.CENTER,
-                    ),
-                    text=localization.no_operations_history,
-                    button_text=localization.add_operation,
-                    button_route="/add_payment",
-                    route="/finances",
-                    nav_bar_idx=3,
-                    fab=fab,
-                )
-
-            payments_content = ft.Container(
-                content=ft.Column(
-                    [
-                        upload_button,
-                        *[self.create_payment_card(p) for p in payments_list],
-                    ],
-                    spacing=12,
-                ),
-                padding=12,
-                expand=True,
-            )
-
-            return ft.View(
-                route="/finances",
-                navigation_bar=self.get_nav_bar(3),
-                controls=[title, payments_content],
-                floating_action_button=fab,
-                floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
-            )
-
-        # --- Десктопный режим: слева список операций, справа постоянная форма ---
-        payments_cards_col = ft.Column(
-            spacing=10,
-            scroll=ft.ScrollMode.AUTO,
-            expand=True,
-        )
-
-        def render_payments_cards(items: list[Payment]) -> None:
-            payments_cards_col.controls.clear()
-            if items:
-                for p in items:
-                    payments_cards_col.controls.append(self.create_payment_card(p))
-            else:
-                payments_cards_col.controls.append(
-                    ft.Container(
-                        padding=32,
-                        alignment=ft.Alignment.CENTER,
-                        content=ft.Column(
-                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                            spacing=10,
-                            controls=[
-                                ft.Icon(
-                                    ft.Icons.ATTACH_MONEY,
-                                    size=52,
-                                    color=ft.Colors.GREY_400,
-                                ),
-                                ft.Text(
-                                    localization.no_operations_history,
-                                    size=16,
-                                    color=ft.Colors.ON_SURFACE_VARIANT,
-                                    text_align=ft.TextAlign.CENTER,
-                                ),
-                            ],
-                        ),
-                    )
-                )
-
-        def refresh_payments_list() -> None:
-            render_payments_cards(self._load_payments())
-            self.page.update()
-
-        render_payments_cards(payments_list)
-
-        left_panel = ft.Container(
-            expand=True,
-            padding=ft.Padding.only(left=16, top=12, bottom=12),
-            content=ft.Column(
-                spacing=12,
-                expand=True,
-                controls=[
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                operations_tab_content: ft.Control = ft.Container(
+                    padding=12,
+                    expand=True,
+                    content=ft.Column(
+                        spacing=12,
+                        expand=True,
                         controls=[
-                            ft.Text(
-                                "История операций",
-                                size=18,
-                                weight=ft.FontWeight.BOLD,
-                            ),
                             upload_button,
+                            build_empty_operations_box(show_add_button=True),
                         ],
                     ),
-                    payments_cards_col,
-                ],
-            ),
-        )
-
-        def on_desktop_saved() -> None:
-            self.page.overlay.append(self.get_complete_snack_bar())
-            refresh_payments_list()
-
-        right_panel = ft.Container(
-            width=420,
-            padding=ft.Padding.only(right=16, top=12, bottom=12),
-            content=ft.Column(
+                )
+            else:
+                operations_tab_content = ft.Container(
+                    padding=12,
+                    expand=True,
+                    content=ft.Column(
+                        [
+                            upload_button,
+                            *[self.create_payment_card(p) for p in payments_list],
+                        ],
+                        spacing=12,
+                        scroll=ft.ScrollMode.AUTO,
+                        expand=True,
+                    ),
+                )
+        else:
+            # --- Десктопный режим: слева список операций, справа постоянная форма ---
+            payments_cards_col = ft.Column(
+                spacing=10,
                 scroll=ft.ScrollMode.AUTO,
-                controls=[self.build_payment_form(on_saved=on_desktop_saved)],
+                expand=True,
+            )
+
+            def render_payments_cards(items: list[Payment]) -> None:
+                payments_cards_col.controls.clear()
+                if items:
+                    for p in items:
+                        payments_cards_col.controls.append(self.create_payment_card(p))
+                else:
+                    payments_cards_col.controls.append(
+                        build_empty_operations_box(show_add_button=False)
+                    )
+
+            def refresh_all_panels() -> None:
+                latest = self._load_payments()
+                render_payments_cards(latest)
+                refresh_calculator()
+                self.page.update()
+
+            render_payments_cards(payments_list)
+
+            left_panel = ft.Container(
+                expand=True,
+                padding=ft.Padding.only(left=16, top=12, bottom=12),
+                content=ft.Column(
+                    spacing=12,
+                    expand=True,
+                    controls=[
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(
+                                    "История операций",
+                                    size=18,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                upload_button,
+                            ],
+                        ),
+                        payments_cards_col,
+                    ],
+                ),
+            )
+
+            def on_desktop_saved() -> None:
+                self.page.overlay.append(self.get_complete_snack_bar())
+                refresh_all_panels()
+
+            right_panel = ft.Container(
+                width=420,
+                padding=ft.Padding.only(right=16, top=12, bottom=12),
+                content=ft.Column(
+                    scroll=ft.ScrollMode.AUTO,
+                    controls=[self.build_payment_form(on_saved=on_desktop_saved)],
+                ),
+            )
+
+            operations_tab_content = ft.Row(
+                expand=True,
+                spacing=16,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+                controls=[left_panel, right_panel],
+            )
+
+        def on_tab_change(e: ft.ControlEvent) -> None:
+            if fab is not None:
+                idx = int(getattr(e.control, "selected_index", 0) or 0)
+                fab.visible = idx == 0
+                self.page.update()
+
+        tabs = ft.Tabs(
+            length=2,
+            selected_index=0,
+            expand=True,
+            on_change=on_tab_change,
+            content=ft.Column(
+                expand=True,
+                controls=[
+                    ft.TabBar(
+                        tabs=[
+                            ft.Tab(label="Операции", icon=ft.Icons.LIST_ALT),
+                            ft.Tab(label="Калькулятор", icon=ft.Icons.CALCULATE),
+                        ]
+                    ),
+                    ft.TabBarView(
+                        expand=True,
+                        controls=[operations_tab_content, calculator_tab_content],
+                    ),
+                ],
             ),
         )
 
@@ -252,30 +985,48 @@ class FinanceBuilder(Builder):
             appbar=title,
             navigation_bar=self.get_nav_bar(3),
             data="custom_scroll",
-            controls=[
-                ft.Row(
-                    expand=True,
-                    spacing=16,
-                    vertical_alignment=ft.CrossAxisAlignment.START,
-                    controls=[left_panel, right_panel],
-                )
-            ],
+            controls=[tabs],
+            floating_action_button=fab,
+            floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
         )
 
-    def build_add_payment_view(self, rental_id: int | None = None) -> ft.View:
+    def build_add_payment_view(
+        self,
+        rental_id: int | None = None,
+        *,
+        initial_type: str = "income",
+        car_id: int | None = None,
+        tenant_id: int | None = None,
+    ) -> ft.View:
         """Build the standalone payment adding view (mobile / direct link)."""
+        from_entity = car_id is not None or tenant_id is not None
 
         async def on_standalone_saved() -> None:
             self.page.overlay.append(self.get_complete_snack_bar())
-            await self.page.push_route("/finances")
+            if from_entity:
+                await self.go_back(None)
+            else:
+                await self.page.push_route("/finances")
 
         form = self.build_payment_form(
             initial_rental_id=rental_id,
+            initial_type=initial_type,
+            initial_car_id=car_id,
+            initial_tenant_id=tenant_id,
             on_saved=on_standalone_saved,
         )
 
+        if car_id is not None:
+            route = f"/add_payment/car/{car_id}"
+        elif tenant_id is not None:
+            route = f"/add_payment/tenant/{tenant_id}"
+        elif rental_id is not None:
+            route = f"/add_payment/{rental_id}"
+        else:
+            route = "/add_payment"
+
         return ft.View(
-            route=f"/add_payment/{rental_id}" if rental_id else "/add_payment",
+            route=route,
             appbar=ft.AppBar(
                 leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
                 title=ft.Text(
@@ -299,6 +1050,9 @@ class FinanceBuilder(Builder):
         self,
         *,
         initial_rental_id: int | None = None,
+        initial_type: str = "income",
+        initial_car_id: int | None = None,
+        initial_tenant_id: int | None = None,
         on_saved: Callable[[], Awaitable[None] | None] | None = None,
     ) -> ft.Container:
         """Build a reusable income/expense form with BottomSheet pickers and smart hints."""
@@ -378,14 +1132,31 @@ class FinanceBuilder(Builder):
         cars_by_id = {c.id: c for c in cars_list}
         tenants_by_id = {t.id: t for t in tenants_list}
 
+        init_type = (
+            "expense"
+            if initial_type == "expense"
+            or initial_car_id is not None
+            or initial_tenant_id is not None
+            else "income"
+        )
+        init_target = "general"
+        init_car_id: int | None = None
+        init_tenant_id: int | None = None
+        if initial_car_id is not None and initial_car_id in cars_by_id:
+            init_target = "car"
+            init_car_id = initial_car_id
+        elif initial_tenant_id is not None and initial_tenant_id in tenants_by_id:
+            init_target = "tenant"
+            init_tenant_id = initial_tenant_id
+
         state: dict[str, object] = {
-            "type": "income",
+            "type": init_type,
             "rental_id": initial_rental_id
             if initial_rental_id in rental_meta
             else None,
-            "expense_target": "general",  # general | car | tenant
-            "car_id": None,
-            "tenant_id": None,
+            "expense_target": init_target,  # general | car | tenant
+            "car_id": init_car_id,
+            "tenant_id": init_tenant_id,
             "processing_date": datetime.now(),
         }
 
@@ -399,7 +1170,7 @@ class FinanceBuilder(Builder):
             self.page.update()
 
         type_toggle = ft.SegmentedButton(
-            selected=["income"],
+            selected=[init_type],
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
@@ -687,7 +1458,7 @@ class FinanceBuilder(Builder):
 
         income_section = ft.Column(
             spacing=8,
-            visible=True,
+            visible=(init_type == "income"),
             controls=[rental_selector, rental_hint_box],
         )
 
@@ -750,103 +1521,14 @@ class FinanceBuilder(Builder):
             else:
                 entity_selector.visible = False
 
-        def open_entity_picker(e: ft.ControlEvent) -> None:
-            target = state["expense_target"]
-            is_car = target == "car"
-            list_col = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
-
-            def select_item(item_id: int | None) -> None:
-                if is_car:
-                    state["car_id"] = item_id
-                    state["tenant_id"] = None
-                else:
-                    state["tenant_id"] = item_id
-                    state["car_id"] = None
-                refresh_entity_selector()
-                self.page.pop_dialog()
-                self.page.update()
-
-            def render_items(query: str = "") -> None:
-                q = query.strip().lower()
-                list_col.controls.clear()
-                if is_car:
-                    for car in cars_list:
-                        blob = f"{car.name} {car.plate_number or ''}".lower()
-                        if q and q not in blob:
-                            continue
-                        plate = f" ({car.plate_number})" if car.plate_number else ""
-                        list_col.controls.append(
-                            ft.Container(
-                                padding=12,
-                                border_radius=10,
-                                bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
-                                border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-                                on_click=lambda _, cid=car.id: select_item(cid),
-                                content=ft.Text(
-                                    f"{car.name}{plate}",
-                                    weight=ft.FontWeight.W_600,
-                                ),
-                            )
-                        )
-                else:
-                    for tenant in tenants_list:
-                        blob = f"{tenant.name} {tenant.phone_number}".lower()
-                        if q and q not in blob:
-                            continue
-                        list_col.controls.append(
-                            ft.Container(
-                                padding=12,
-                                border_radius=10,
-                                bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
-                                border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-                                on_click=lambda _, tid=tenant.id: select_item(tid),
-                                content=ft.Text(
-                                    f"{tenant.name} ({tenant.phone_number})",
-                                    weight=ft.FontWeight.W_600,
-                                ),
-                            )
-                        )
-
-            search_field = ft.TextField(
-                hint_text="Поиск...",
-                prefix_icon=ft.Icons.SEARCH,
-                on_change=lambda ev: (
-                    render_items(ev.control.value or ""),
-                    list_col.update(),
-                ),
-            )
-            render_items()
-
-            sheet = ft.BottomSheet(
-                content=ft.Container(
-                    height=380,
-                    padding=16,
-                    content=ft.Column(
-                        spacing=12,
-                        controls=[
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Text(
-                                        "Выбор автомобиля"
-                                        if is_car
-                                        else "Выбор водителя",
-                                        size=18,
-                                        weight=ft.FontWeight.BOLD,
-                                    ),
-                                    ft.IconButton(
-                                        ft.Icons.CLOSE,
-                                        on_click=lambda _: self.page.pop_dialog(),
-                                    ),
-                                ],
-                            ),
-                            search_field,
-                            list_col,
-                        ],
-                    ),
-                )
-            )
-            self.page.show_dialog(sheet)
+        def on_form_entity_selected(item_id: int) -> None:
+            if state["expense_target"] == "car":
+                state["car_id"] = item_id
+                state["tenant_id"] = None
+            else:
+                state["tenant_id"] = item_id
+                state["car_id"] = None
+            refresh_entity_selector()
 
         entity_selector = ft.Container(
             visible=False,
@@ -854,7 +1536,12 @@ class FinanceBuilder(Builder):
             border_radius=10,
             bgcolor=ft.Colors.SURFACE_CONTAINER,
             border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-            on_click=open_entity_picker,
+            on_click=lambda _: self._open_entity_picker_sheet(
+                str(state["expense_target"]),
+                cars_list,
+                tenants_list,
+                on_form_entity_selected,
+            ),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 controls=[
@@ -879,7 +1566,7 @@ class FinanceBuilder(Builder):
             self.page.update()
 
         expense_target_toggle = ft.SegmentedButton(
-            selected=["general"],
+            selected=[init_target],
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
@@ -891,11 +1578,12 @@ class FinanceBuilder(Builder):
             ],
         )
 
+        refresh_entity_selector()
         refresh_category_chips()
 
         expense_section = ft.Column(
             spacing=8,
-            visible=False,
+            visible=(init_type == "expense"),
             controls=[
                 expense_target_toggle,
                 entity_selector,

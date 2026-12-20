@@ -335,6 +335,15 @@ class CarBuilder(Builder):
                 icon_color=ft.Colors.PRIMARY,
             )
 
+        add_expense_btn = ft.Button(
+            "Добавить расход",
+            icon=ft.Icons.MONEY_OFF,
+            on_click=lambda _, c_id=car.id: self.page.navigate(
+                f"/add_payment/car/{c_id}"
+            ),
+            icon_color=ft.Colors.RED_500,
+        )
+
         # --- Диалог и кнопка удаления автомобиля ---
         def open_car_remove_dialog(e: ft.ControlEvent) -> None:
             """Проверяет историю машины и открывает либо полное удаление, либо архивацию."""
@@ -626,8 +635,17 @@ class CarBuilder(Builder):
                             notes_card,
                             documents_block,
                             ft.Row(
-                                [active_rental_btn, remove_car_button],
+                                [
+                                    ft.Row(
+                                        [active_rental_btn, add_expense_btn],
+                                        wrap=True,
+                                        spacing=8,
+                                    ),
+                                    remove_car_button,
+                                ],
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                wrap=True,
+                                spacing=8,
                             ),
                         ],
                         scroll=ft.ScrollMode.AUTO,

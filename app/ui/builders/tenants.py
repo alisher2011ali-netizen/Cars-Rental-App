@@ -316,6 +316,15 @@ class TenantBuilder(Builder):
                 icon_color=ft.Colors.PRIMARY,
             )
 
+        add_expense_btn = ft.Button(
+            "Добавить расход",
+            icon=ft.Icons.MONEY_OFF,
+            on_click=lambda _, t_id=tenant.id: self.page.navigate(
+                f"/add_payment/tenant/{t_id}"
+            ),
+            icon_color=ft.Colors.RED_500,
+        )
+
         # --- 5. Диалог и кнопка удаления / архивации водителя ---
         def open_tenant_remove_dialog(e: ft.ControlEvent) -> None:
             """Проверяет историю аренд водителя и открывает удаление либо архивацию."""
@@ -508,8 +517,24 @@ class TenantBuilder(Builder):
                             documents_block,
                             ft.Container(
                                 content=ft.Row(
-                                    [active_rental_btn, remove_tenant_button],
+                                    [
+                                        ft.Row(
+                                            [
+                                                *(
+                                                    [active_rental_btn]
+                                                    if active_rental
+                                                    else []
+                                                ),
+                                                add_expense_btn,
+                                            ],
+                                            wrap=True,
+                                            spacing=8,
+                                        ),
+                                        remove_tenant_button,
+                                    ],
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    wrap=True,
+                                    spacing=8,
                                 ),
                                 margin=ft.Margin.symmetric(horizontal=5),
                             ),

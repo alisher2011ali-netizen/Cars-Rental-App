@@ -80,6 +80,14 @@ class UIRouter:
                 view = RentalBuilder(self.page).build_add_rental_view(
                     car_id=int(troute.car_id)
                 )
+            elif troute.match("/add_payment/car/:car_id(\\d+)"):
+                view = FinanceBuilder(self.page).build_add_payment_view(
+                    initial_type="expense", car_id=int(troute.car_id)
+                )
+            elif troute.match("/add_payment/tenant/:tenant_id(\\d+)"):
+                view = FinanceBuilder(self.page).build_add_payment_view(
+                    initial_type="expense", tenant_id=int(troute.tenant_id)
+                )
             elif troute.match("/add_payment/:rental_id(\\d+)"):
                 view = FinanceBuilder(self.page).build_add_payment_view(
                     rental_id=int(troute.rental_id)
