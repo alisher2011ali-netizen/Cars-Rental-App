@@ -169,8 +169,8 @@ class SettingsBuilder(Builder):
 
         # --- Блок отправки отчёта (логов) ---
         report_comment = ft.TextField(
-            label="Комментарий (необязательно)",
-            hint_text="Опишите проблему или действия перед ошибкой...",
+            label=localization.report_comment_label,
+            hint_text=localization.report_comment_hint,
             multiline=True,
             min_lines=2,
             max_lines=4,
@@ -200,13 +200,13 @@ class SettingsBuilder(Builder):
             if ok:
                 report_comment.value = ""
                 snack = ft.SnackBar(
-                    content=ft.Text("Отчёт успешно отправлен!"),
+                    content=ft.Text(localization.report_sent_success),
                     bgcolor=ft.Colors.GREEN_600,
                     open=True,
                 )
             else:
                 snack = ft.SnackBar(
-                    content=ft.Text(error_msg or "Не удалось отправить отчёт."),
+                    content=ft.Text(error_msg or localization.report_send_failed),
                     bgcolor=ft.Colors.ERROR,
                     open=True,
                 )
@@ -214,7 +214,7 @@ class SettingsBuilder(Builder):
             self.page.update()
 
         send_report_btn = ft.Button(
-            "Отправить отчёт",
+            localization.send_report,
             icon=ft.Icons.SEND,
             on_click=on_send_report,
         )
@@ -240,13 +240,13 @@ class SettingsBuilder(Builder):
                                 expand=True,
                                 controls=[
                                     ft.Text(
-                                        "Отчёт о работе",
+                                        localization.report_title,
                                         size=16,
                                         weight=ft.FontWeight.BOLD,
                                         color=ft.Colors.ON_SURFACE,
                                     ),
                                     ft.Text(
-                                        "Отправляет файл журнала (app.log) разработчику",
+                                        localization.report_subtitle,
                                         size=12,
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
@@ -320,7 +320,7 @@ class SettingsBuilder(Builder):
                 zip_bytes = await self.connector.create_backup_bytes()
                 default_name = f"cars_rental_backup_{datetime.now():%Y%m%d_%H%M%S}.zip"
                 saved_path = await backup_picker.save_file(
-                    dialog_title="Сохранить резервную копию",
+                    dialog_title=localization.save_backup_dialog_title,
                     file_name=default_name,
                     file_type=ft.FilePickerFileType.CUSTOM,
                     allowed_extensions=["zip"],
@@ -329,7 +329,7 @@ class SettingsBuilder(Builder):
                 if saved_path:
                     logger.info(f"Backup saved to '{saved_path}'.")
                     snack = ft.SnackBar(
-                        content=ft.Text("Резервная копия сохранена!"),
+                        content=ft.Text(localization.backup_saved_success),
                         bgcolor=ft.Colors.GREEN_600,
                         open=True,
                     )
@@ -339,7 +339,7 @@ class SettingsBuilder(Builder):
             except Exception:
                 logger.exception("Failed to create or save backup archive.")
                 snack = ft.SnackBar(
-                    content=ft.Text("Не удалось создать резервную копию."),
+                    content=ft.Text(localization.backup_create_failed),
                     bgcolor=ft.Colors.ERROR,
                     open=True,
                 )
@@ -350,7 +350,7 @@ class SettingsBuilder(Builder):
                 self.page.update()
 
         backup_btn = ft.Button(
-            "Создать копию",
+            localization.create_backup,
             icon=ft.Icons.DOWNLOAD,
             on_click=on_create_backup,
         )
@@ -376,13 +376,13 @@ class SettingsBuilder(Builder):
                                 expand=True,
                                 controls=[
                                     ft.Text(
-                                        "Резервная копия",
+                                        localization.backup_title,
                                         size=16,
                                         weight=ft.FontWeight.BOLD,
                                         color=ft.Colors.ON_SURFACE,
                                     ),
                                     ft.Text(
-                                        "Архив с базой данных (main.db) и всеми изображениями",
+                                        localization.backup_subtitle,
                                         size=12,
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
@@ -401,7 +401,7 @@ class SettingsBuilder(Builder):
         )
 
         # --- Очистка всех данных с подтверждением "ПОДТВЕРДИТЬ" ---
-        confirm_word = "ПОДТВЕРДИТЬ"
+        confirm_word = localization.confirm_word
 
         def on_clear_confirm_change(e: ft.ControlEvent) -> None:
             is_ready = (clear_confirm_input.value or "").strip() == confirm_word
@@ -422,13 +422,13 @@ class SettingsBuilder(Builder):
             ok = await self.connector.clear_all_data()
             if ok:
                 snack = ft.SnackBar(
-                    content=ft.Text("Все данные очищены."),
+                    content=ft.Text(localization.all_data_cleared),
                     bgcolor=ft.Colors.GREEN_600,
                     open=True,
                 )
             else:
                 snack = ft.SnackBar(
-                    content=ft.Text("Не удалось очистить данные."),
+                    content=ft.Text(localization.clear_data_failed),
                     bgcolor=ft.Colors.ERROR,
                     open=True,
                 )
@@ -439,7 +439,7 @@ class SettingsBuilder(Builder):
             self.page.pop_dialog()
 
         clear_confirm_btn = ft.TextButton(
-            "Да",
+            localization.yes,
             on_click=on_confirm_clear_data,
             disabled=True,
             style=ft.ButtonStyle(color=ft.Colors.ERROR),
@@ -447,13 +447,12 @@ class SettingsBuilder(Builder):
 
         clear_dialog = ft.AlertDialog(
             modal=True,
-            title=ft.Text("Очистить все данные?"),
+            title=ft.Text(localization.clear_all_data_dialog_title),
             content=ft.Column(
                 [
                     ft.Text(
-                        "Все машины, водители, аренды, платежи и сохранённые "
-                        "изображения будут удалены безвозвратно.\n"
-                        f'Для подтверждения введите "{confirm_word}" и нажмите «Да».'
+                        f"{localization.clear_all_data_warning}\n"
+                        f"{localization.confirm_action_hint.format(confirm_word=confirm_word)}"
                     ),
                     clear_confirm_input,
                 ],
@@ -472,7 +471,7 @@ class SettingsBuilder(Builder):
             self.page.show_dialog(clear_dialog)
 
         clear_data_btn = ft.Button(
-            "Очистить данные",
+            localization.clear_data_btn,
             icon=ft.Icons.DELETE_FOREVER,
             bgcolor=ft.Colors.ERROR,
             color=ft.Colors.WHITE,
@@ -500,13 +499,13 @@ class SettingsBuilder(Builder):
                                 expand=True,
                                 controls=[
                                     ft.Text(
-                                        "Очистка данных",
+                                        localization.clear_data_title,
                                         size=16,
                                         weight=ft.FontWeight.BOLD,
                                         color=ft.Colors.ERROR,
                                     ),
                                     ft.Text(
-                                        "Удаляет всю базу данных и все загруженные фото/документы",
+                                        localization.clear_data_subtitle,
                                         size=12,
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
@@ -544,8 +543,8 @@ class SettingsBuilder(Builder):
                 controls=[
                     ft.TabBar(
                         tabs=[
-                            ft.Tab(label="Общие", icon=ft.Icons.TUNE),
-                            ft.Tab(label="Данные", icon=ft.Icons.STORAGE),
+                            ft.Tab(label=localization.tab_general, icon=ft.Icons.TUNE),
+                            ft.Tab(label=localization.tab_data, icon=ft.Icons.STORAGE),
                         ]
                     ),
                     ft.TabBarView(

@@ -401,10 +401,16 @@ class Builder:
         self,
         images: Sequence[str | Image],
         on_delete: Callable[[int], None] | None = None,
-        delete_confirm_title: str = "Удалить изображение?",
-        delete_confirm_text: str = "Файл будет удалён с устройства без возможности восстановления.",
+        delete_confirm_title: str | None = None,
+        delete_confirm_text: str | None = None,
     ) -> Callable[[int], None]:
         """Attach a fullscreen modal image gallery to the page overlay and return an opener callback."""
+        resolved_delete_title = (
+            delete_confirm_title or localization.delete_image_title
+        )
+        resolved_delete_text = (
+            delete_confirm_text or localization.delete_image_confirm
+        )
         current_index = [0]
 
         def get_src(item: str | Image) -> str:
@@ -460,12 +466,12 @@ class Builder:
                 on_delete(idx_to_delete)
 
             confirm_dialog = ft.AlertDialog(
-                title=ft.Text(delete_confirm_title),
-                content=ft.Text(delete_confirm_text),
+                title=ft.Text(resolved_delete_title),
+                content=ft.Text(resolved_delete_text),
                 actions=[
                     ft.TextButton(localization.cancel, on_click=cancel_delete),
                     ft.TextButton(
-                        "Удалить",
+                        localization.delete,
                         on_click=confirm_delete,
                         style=ft.ButtonStyle(color=ft.Colors.ERROR),
                     ),
@@ -610,8 +616,8 @@ class Builder:
         open_gallery = self.build_image_gallery(
             docs,
             on_delete=delete_doc,
-            delete_confirm_title="Удалить документ?",
-            delete_confirm_text="Документ будет удалён навсегда с устройства и из базы данных.",
+            delete_confirm_title=localization.delete_document_title,
+            delete_confirm_text=localization.delete_document_confirm,
         )
 
         async def on_add_doc_click(e: ft.ControlEvent) -> None:
@@ -990,19 +996,19 @@ class Builder:
         nav_state = {"page": 1, "total_pages": 1}
 
         info_text = ft.Text(
-            "Стр. 1 из 1",
+            localization.page_default,
             size=13,
             weight=ft.FontWeight.W_600,
             color=ft.Colors.ON_SURFACE_VARIANT,
             text_align=ft.TextAlign.CENTER,
         )
         prev_btn = ft.OutlinedButton(
-            "Назад",
+            localization.prev_page,
             icon=ft.Icons.CHEVRON_LEFT,
             on_click=lambda _: on_page_change(max(1, nav_state["page"] - 1)),
         )
         next_btn = ft.OutlinedButton(
-            "Вперёд",
+            localization.next_page,
             icon=ft.Icons.CHEVRON_RIGHT,
             on_click=lambda _: on_page_change(
                 min(nav_state["total_pages"], nav_state["page"] + 1)
@@ -1027,7 +1033,9 @@ class Builder:
             nav_state["total_pages"] = total_pages
             prev_btn.disabled = page <= 1
             next_btn.disabled = page >= total_pages
-            info_text.value = f"Стр. {page} из {total_pages} ({total_items})"
+            info_text.value = localization.page_counter.format(
+                page=page, total_pages=total_pages, total_items=total_items
+            )
             bar.visible = total_pages > 1
 
         return bar, update_bar

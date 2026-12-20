@@ -22,31 +22,31 @@ from ui.builders.base import Builder
 
 logger = logging.getLogger(__name__)
 
-CAR_EXPENSE_CATEGORIES = [
-    "Ремонт",
-    "Диагностика",
-    "Бензин",
-    "Мойка",
-    "ТО / Расходники",
-    "Страховка",
-    "Другое",
-]
+CAR_EXPENSE_CATEGORY_KEYS = (
+    "cat_repair",
+    "cat_diagnostics",
+    "cat_fuel",
+    "cat_wash",
+    "cat_maintenance",
+    "cat_insurance",
+    "other",
+)
 
-TENANT_EXPENSE_CATEGORIES = [
-    "Штраф",
-    "Аванс",
-    "Компенсация",
-    "Возврат залога",
-    "Другое",
-]
+TENANT_EXPENSE_CATEGORY_KEYS = (
+    "cat_fine",
+    "cat_advance",
+    "cat_compensation",
+    "cat_deposit_refund",
+    "other",
+)
 
-GENERAL_EXPENSE_CATEGORIES = [
-    "Аренда офиса",
-    "Налоги",
-    "Реклама",
-    "Связь",
-    "Другое",
-]
+GENERAL_EXPENSE_CATEGORY_KEYS = (
+    "cat_office_rent",
+    "cat_taxes",
+    "cat_advertising",
+    "cat_telecom",
+    "other",
+)
 
 FINANCES_PAGE_SIZE = 50
 
@@ -148,7 +148,7 @@ class FinanceBuilder(Builder):
             else:
                 total_expense += amt
                 expense_count += 1
-                cat_name = (p.category or "").strip() or "Без категории"
+                cat_name = (p.category or "").strip() or localization.no_category
                 prev_sum, prev_cnt = cat_totals.get(cat_name, (Decimal(0), 0))
                 cat_totals[cat_name] = (prev_sum + amt, prev_cnt + 1)
 
@@ -226,14 +226,14 @@ class FinanceBuilder(Builder):
             if not list_col.controls:
                 list_col.controls.append(
                     ft.Text(
-                        "Ничего не найдено",
+                        localization.nothing_found,
                         size=13,
                         color=ft.Colors.ON_SURFACE_VARIANT,
                     )
                 )
 
         search_field = ft.TextField(
-            hint_text="Поиск...",
+            hint_text=localization.search_placeholder,
             prefix_icon=ft.Icons.SEARCH,
             on_change=lambda ev: (
                 render_items(ev.control.value or ""),
@@ -253,7 +253,9 @@ class FinanceBuilder(Builder):
                             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                             controls=[
                                 ft.Text(
-                                    "Выбор автомобиля" if is_car else "Выбор водителя",
+                                    localization.choose_car_title
+                                    if is_car
+                                    else localization.choose_driver_title,
                                     size=18,
                                     weight=ft.FontWeight.BOLD,
                                 ),
@@ -350,7 +352,7 @@ class FinanceBuilder(Builder):
         }
 
         entity_title_text = ft.Text(
-            "Выберите объект",
+            localization.select_object,
             size=14,
             weight=ft.FontWeight.W_600,
         )
@@ -387,9 +389,7 @@ class FinanceBuilder(Builder):
             if calc_state["has_calculated"]:
                 calc_state["has_calculated"] = False
                 matched_cache.clear()
-                show_prompt_card(
-                    "Параметры изменены — нажмите «Посчитать» для расчёта"
-                )
+                show_prompt_card(localization.calc_params_changed_prompt)
 
         def refresh_entity_label() -> None:
             mode = calc_state["mode"]
@@ -401,15 +401,17 @@ class FinanceBuilder(Builder):
                     plate = f" ({car.plate_number})" if car.plate_number else ""
                     entity_title_text.value = f"{localization.car}: {car.name}{plate}"
                 else:
-                    entity_title_text.value = "Выберите автомобиль"
+                    entity_title_text.value = localization.select_car_prompt
             elif mode == "tenant":
                 entity_selector.visible = True
                 tid = calc_state["tenant_id"]
                 if tid is not None and tid in tenants_by_id:
                     t = tenants_by_id[tid]
-                    entity_title_text.value = f"Водитель: {t.name}"
+                    entity_title_text.value = localization.driver_label.format(
+                        tenant_name=t.name
+                    )
                 else:
-                    entity_title_text.value = "Выберите водителя"
+                    entity_title_text.value = localization.select_driver_prompt
             else:
                 entity_selector.visible = False
 
@@ -465,19 +467,19 @@ class FinanceBuilder(Builder):
             show_selected_icon=False,
             on_change=on_mode_change,
             segments=[
-                ft.Segment(value="all", label=ft.Text("Все")),
-                ft.Segment(value="car", label=ft.Text("Машина")),
-                ft.Segment(value="tenant", label=ft.Text("Водитель")),
+                ft.Segment(value="all", label=ft.Text(localization.all_items)),
+                ft.Segment(value="car", label=ft.Text(localization.target_car)),
+                ft.Segment(value="tenant", label=ft.Text(localization.target_driver)),
             ],
         )
 
         # --- Выбор периода ---
         start_btn = ft.OutlinedButton(
-            f"С: {calc_state['start_date']:%d.%m.%Y}",
+            localization.date_from.format(date=f"{calc_state['start_date']:%d.%m.%Y}"),
             icon=ft.Icons.DATE_RANGE,
         )
         end_btn = ft.OutlinedButton(
-            f"По: {calc_state['end_date']:%d.%m.%Y}",
+            localization.date_to.format(date=f"{calc_state['end_date']:%d.%m.%Y}"),
             icon=ft.Icons.DATE_RANGE,
         )
 
@@ -486,7 +488,9 @@ class FinanceBuilder(Builder):
                 picked = e.control.value
                 d = picked.date() if isinstance(picked, datetime) else picked
                 calc_state["start_date"] = d
-                start_btn.content = f"С: {d:%d.%m.%Y}"
+                start_btn.content = localization.date_from.format(
+                    date=f"{d:%d.%m.%Y}"
+                )
                 logger.info(f"Calculator custom start_date set to {d}.")
                 mark_params_changed()
                 self.page.update()
@@ -496,7 +500,7 @@ class FinanceBuilder(Builder):
                 picked = e.control.value
                 d = picked.date() if isinstance(picked, datetime) else picked
                 calc_state["end_date"] = d
-                end_btn.content = f"По: {d:%d.%m.%Y}"
+                end_btn.content = localization.date_to.format(date=f"{d:%d.%m.%Y}")
                 logger.info(f"Calculator custom end_date set to {d}.")
                 mark_params_changed()
                 self.page.update()
@@ -534,9 +538,11 @@ class FinanceBuilder(Builder):
             show_selected_icon=False,
             on_change=on_period_change,
             segments=[
-                ft.Segment(value="this_month", label=ft.Text("Этот месяц")),
-                ft.Segment(value="custom", label=ft.Text("Период")),
-                ft.Segment(value="all", label=ft.Text("Всё время")),
+                ft.Segment(
+                    value="this_month", label=ft.Text(localization.period_this_month)
+                ),
+                ft.Segment(value="custom", label=ft.Text(localization.period_custom)),
+                ft.Segment(value="all", label=ft.Text(localization.period_all_time)),
             ],
         )
 
@@ -569,7 +575,7 @@ class FinanceBuilder(Builder):
             else:
                 calc_ops_cards_col.controls.append(
                     ft.Text(
-                        "Операций за выбранный период не найдено",
+                        localization.no_operations_in_period,
                         size=13,
                         color=ft.Colors.ON_SURFACE_VARIANT,
                     )
@@ -630,9 +636,9 @@ class FinanceBuilder(Builder):
             if mode in ("car", "tenant") and entity_id is None:
                 calc_state["has_calculated"] = False
                 show_prompt_card(
-                    "Сначала выберите автомобиль выше и нажмите «Посчитать»"
+                    localization.calc_select_car_prompt
                     if mode == "car"
-                    else "Сначала выберите водителя выше и нажмите «Посчитать»",
+                    else localization.calc_select_driver_prompt,
                     icon=ft.Icons.DIRECTIONS_CAR
                     if mode == "car"
                     else ft.Icons.PERSON_SEARCH,
@@ -699,7 +705,9 @@ class FinanceBuilder(Builder):
                             content=build_kpi_card(
                                 localization.income,
                                 f"+{self._format_money(total_income)} {localization.currency}",
-                                f"Операций: {income_count}",
+                                localization.operations_count_label.format(
+                                    count=income_count
+                                ),
                                 ft.Colors.GREEN_600,
                                 ft.Icons.ARROW_UPWARD,
                             ),
@@ -709,7 +717,9 @@ class FinanceBuilder(Builder):
                             content=build_kpi_card(
                                 localization.expense,
                                 f"{expense_prefix}{self._format_money(abs(total_expense))} {localization.currency}",
-                                f"Операций: {expense_count}",
+                                localization.operations_count_label.format(
+                                    count=expense_count
+                                ),
                                 ft.Colors.RED_500,
                                 ft.Icons.ARROW_DOWNWARD,
                             ),
@@ -717,9 +727,11 @@ class FinanceBuilder(Builder):
                         ft.Container(
                             col={"xs": 12, "sm": 4},
                             content=build_kpi_card(
-                                "Итог (Прибыль)",
+                                localization.net_profit_title,
                                 f"{profit_prefix}{self._format_money(net_profit)} {localization.currency}",
-                                f"Всего операций: {income_count + expense_count}",
+                                localization.total_operations_count_label.format(
+                                    count=income_count + expense_count
+                                ),
                                 profit_color,
                                 ft.Icons.ACCOUNT_BALANCE_WALLET,
                             ),
@@ -765,7 +777,7 @@ class FinanceBuilder(Builder):
             else:
                 cat_rows.append(
                     ft.Text(
-                        "Расходов за выбранный период нет",
+                        localization.no_expenses_in_period,
                         size=13,
                         color=ft.Colors.ON_SURFACE_VARIANT,
                     )
@@ -781,7 +793,7 @@ class FinanceBuilder(Builder):
                         spacing=10,
                         controls=[
                             ft.Text(
-                                "Разбивка расходов по категориям",
+                                localization.expenses_by_category_title,
                                 size=16,
                                 weight=ft.FontWeight.BOLD,
                             ),
@@ -796,7 +808,9 @@ class FinanceBuilder(Builder):
             results_col.controls.extend(
                 [
                     ft.Text(
-                        f"Операции за период ({len(matched_payments)})",
+                        localization.operations_in_period_title.format(
+                            count=len(matched_payments)
+                        ),
                         size=16,
                         weight=ft.FontWeight.BOLD,
                     ),
@@ -810,7 +824,7 @@ class FinanceBuilder(Builder):
             self.page.update()
 
         calculate_button = ft.Button(
-            "Посчитать",
+            localization.calculate_btn,
             icon=ft.Icons.CALCULATE,
             on_click=on_calculate_click,
         )
@@ -819,7 +833,7 @@ class FinanceBuilder(Builder):
             if calc_state["has_calculated"]:
                 run_calculation()
 
-        show_prompt_card("Выберите параметры выше и нажмите «Посчитать»")
+        show_prompt_card(localization.calc_initial_prompt)
 
         calculator_container = ft.Container(
             expand=True,
@@ -838,7 +852,7 @@ class FinanceBuilder(Builder):
                             spacing=10,
                             controls=[
                                 ft.Text(
-                                    "Калькулятор доходов и расходов",
+                                    localization.calculator_title,
                                     size=18,
                                     weight=ft.FontWeight.BOLD,
                                 ),
@@ -1071,7 +1085,7 @@ class FinanceBuilder(Builder):
                 payments_cards_col.controls.append(
                     build_empty_operations_box(
                         show_add_button=False,
-                        message="По заданным фильтрам операций не найдено",
+                        message=localization.no_operations_filtered,
                     )
                 )
 
@@ -1123,7 +1137,7 @@ class FinanceBuilder(Builder):
             self.page.update()
 
         ops_search_field = ft.TextField(
-            hint_text="Поиск по сумме, категории, авто, водителю...",
+            hint_text=localization.search_operations_hint,
             prefix_icon=ft.Icons.SEARCH,
             dense=True,
             on_change=on_ops_search_change,
@@ -1136,13 +1150,11 @@ class FinanceBuilder(Builder):
             show_selected_icon=False,
             on_change=on_ops_type_change,
             segments=[
-                ft.Segment(value="all", label=ft.Text("Все")),
-                ft.Segment(value="income", label=ft.Text("Доходы")),
-                ft.Segment(value="expense", label=ft.Text("Расходы")),
+                ft.Segment(value="all", label=ft.Text(localization.all_items)),
+                ft.Segment(value="income", label=ft.Text(localization.incomes_plural)),
+                ft.Segment(value="expense", label=ft.Text(localization.expenses_plural)),
             ],
         )
-
-        render_operations_page()
 
         header_row = ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1150,7 +1162,7 @@ class FinanceBuilder(Builder):
             spacing=8,
             controls=[
                 ft.Text(
-                    "История операций",
+                    localization.operations_history,
                     size=18,
                     weight=ft.FontWeight.BOLD,
                 ),
@@ -1249,8 +1261,14 @@ class FinanceBuilder(Builder):
                 controls=[
                     ft.TabBar(
                         tabs=[
-                            ft.Tab(label="Операции", icon=ft.Icons.LIST_ALT),
-                            ft.Tab(label="Калькулятор", icon=ft.Icons.CALCULATE),
+                            ft.Tab(
+                                label=localization.tab_operations,
+                                icon=ft.Icons.LIST_ALT,
+                            ),
+                            ft.Tab(
+                                label=localization.tab_calculator,
+                                icon=ft.Icons.CALCULATE,
+                            ),
                         ]
                     ),
                     ft.TabBarView(
@@ -1345,7 +1363,7 @@ class FinanceBuilder(Builder):
             appbar=ft.AppBar(
                 leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
                 title=ft.Text(
-                    f"Операция #{payment_id}",
+                    localization.operation_title.format(payment_id=payment_id),
                     size=22,
                     weight=ft.FontWeight.BOLD,
                 ),
@@ -1388,14 +1406,14 @@ class FinanceBuilder(Builder):
                         spacing=10,
                         controls=[
                             ft.Text(
-                                "Операция не найдена",
+                                localization.operation_not_found,
                                 size=16,
                                 weight=ft.FontWeight.BOLD,
                             ),
                             *(
                                 [
                                     ft.OutlinedButton(
-                                        "Закрыть",
+                                        localization.close,
                                         on_click=lambda _: on_cancel(),
                                     )
                                 ]
@@ -1632,7 +1650,7 @@ class FinanceBuilder(Builder):
 
         # --- Секция ДОХОД: выбор аренды в BottomSheet + подсказка + чипы ---
         rental_title_text = ft.Text(
-            "Без привязки к аренде",
+            localization.no_rental_link,
             size=14,
             weight=ft.FontWeight.W_600,
             color=ft.Colors.ON_SURFACE,
@@ -1640,7 +1658,7 @@ class FinanceBuilder(Builder):
             overflow=ft.TextOverflow.ELLIPSIS,
         )
         rental_sub_text = ft.Text(
-            "Нажмите, чтобы выбрать аренду",
+            localization.tap_to_select_rental,
             size=12,
             color=ft.Colors.ON_SURFACE_VARIANT,
             max_lines=1,
@@ -1681,8 +1699,12 @@ class FinanceBuilder(Builder):
                 paid_str = self._format_money(m["paid"])
                 rem_str = self._format_money(m["remaining"])
                 rental_hint_text.value = (
-                    f"Тариф: {price_str} {cur} • Оплачено: {paid_str} {cur} • "
-                    f"Остаток: {rem_str} {cur}"
+                    localization.rental_tariff_paid_remaining.format(
+                        price=price_str,
+                        paid=paid_str,
+                        remaining=rem_str,
+                        cur=cur,
+                    )
                 )
                 rental_chips_row.controls.clear()
                 rental_chips_row.visible = not is_parsed_edit
@@ -1690,21 +1712,29 @@ class FinanceBuilder(Builder):
                     if m["price"] > 0:
                         rental_chips_row.controls.append(
                             ft.Chip(
-                                label=ft.Text(f"Тариф {price_str} {cur}"),
+                                label=ft.Text(
+                                    localization.chip_tariff.format(
+                                        price=price_str, cur=cur
+                                    )
+                                ),
                                 on_click=lambda _, v=m["price"]: apply_quick_amount(v),
                             )
                         )
                     if m["remaining"] > 0:
                         rental_chips_row.controls.append(
                             ft.Chip(
-                                label=ft.Text(f"Остаток {rem_str} {cur}"),
+                                label=ft.Text(
+                                    localization.chip_remaining.format(
+                                        remaining=rem_str, cur=cur
+                                    )
+                                ),
                                 on_click=lambda _, v=m["remaining"]: apply_quick_amount(v),
                             )
                         )
                 rental_hint_box.visible = True
             else:
-                rental_title_text.value = "Без привязки к аренде"
-                rental_sub_text.value = "Нажмите, чтобы выбрать аренду"
+                rental_title_text.value = localization.no_rental_link
+                rental_sub_text.value = localization.tap_to_select_rental
                 rental_hint_box.visible = False
 
         def open_rental_picker(e: ft.ControlEvent) -> None:
@@ -1731,7 +1761,8 @@ class FinanceBuilder(Builder):
                             controls=[
                                 ft.Icon(ft.Icons.LINK_OFF, size=18),
                                 ft.Text(
-                                    "Без привязки к аренде", weight=ft.FontWeight.W_500
+                                    localization.no_rental_link,
+                                    weight=ft.FontWeight.W_500,
                                 ),
                             ],
                         ),
@@ -1789,7 +1820,11 @@ class FinanceBuilder(Builder):
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
                                     ft.Text(
-                                        f"Тариф: {price_str} {cur} • Остаток: {rem_str} {cur}",
+                                        localization.rental_tariff_remaining.format(
+                                            price=price_str,
+                                            remaining=rem_str,
+                                            cur=cur,
+                                        ),
                                         size=12,
                                         color=ft.Colors.PRIMARY,
                                     ),
@@ -1800,14 +1835,14 @@ class FinanceBuilder(Builder):
                 if len(list_col.controls) == 1:
                     list_col.controls.append(
                         ft.Text(
-                            "Подходящих аренд не найдено",
+                            localization.no_matching_rentals,
                             size=13,
                             color=ft.Colors.ON_SURFACE_VARIANT,
                         )
                     )
 
             search_field = ft.TextField(
-                hint_text="Поиск по машине, номеру или водителю...",
+                hint_text=localization.search_rentals_hint,
                 prefix_icon=ft.Icons.SEARCH,
                 on_change=lambda ev: (
                     render_rentals(ev.control.value or ""),
@@ -1827,7 +1862,7 @@ class FinanceBuilder(Builder):
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
                                     ft.Text(
-                                        "Выбор аренды",
+                                        localization.choose_rental_title,
                                         size=18,
                                         weight=ft.FontWeight.BOLD,
                                     ),
@@ -1878,13 +1913,13 @@ class FinanceBuilder(Builder):
 
         # --- Секция РАСХОД: выбор объекта (Общий / Машина / Водитель) + категории ---
         entity_title_text = ft.Text(
-            "Не выбрано",
+            localization.not_selected,
             size=14,
             weight=ft.FontWeight.W_600,
         )
         category_input = ft.TextField(
-            label="Категория",
-            hint_text="Выберите выше или введите свою",
+            label=localization.category_label,
+            hint_text=localization.category_hint,
             value=init_category_str,
         )
         category_chips_row = ft.Row(wrap=True, spacing=6)
@@ -1892,10 +1927,12 @@ class FinanceBuilder(Builder):
         def get_categories_for_target() -> list[str]:
             target = state["expense_target"]
             if target == "car":
-                return CAR_EXPENSE_CATEGORIES
-            if target == "tenant":
-                return TENANT_EXPENSE_CATEGORIES
-            return GENERAL_EXPENSE_CATEGORIES
+                keys = CAR_EXPENSE_CATEGORY_KEYS
+            elif target == "tenant":
+                keys = TENANT_EXPENSE_CATEGORY_KEYS
+            else:
+                keys = GENERAL_EXPENSE_CATEGORY_KEYS
+            return [getattr(localization, k) for k in keys]
 
         def refresh_category_chips() -> None:
             current_cat = (category_input.value or "").strip()
@@ -1924,15 +1961,17 @@ class FinanceBuilder(Builder):
                     plate = f" ({car.plate_number})" if car.plate_number else ""
                     entity_title_text.value = f"{localization.car}: {car.name}{plate}"
                 else:
-                    entity_title_text.value = "Выберите автомобиль"
+                    entity_title_text.value = localization.select_car_prompt
             elif target == "tenant":
                 entity_selector.visible = True
                 tid = state["tenant_id"]
                 if tid is not None and tid in tenants_by_id:
                     t = tenants_by_id[tid]
-                    entity_title_text.value = f"Водитель: {t.name}"
+                    entity_title_text.value = localization.driver_label.format(
+                        tenant_name=t.name
+                    )
                 else:
-                    entity_title_text.value = "Выберите водителя"
+                    entity_title_text.value = localization.select_driver_prompt
             else:
                 entity_selector.visible = False
 
@@ -1987,9 +2026,9 @@ class FinanceBuilder(Builder):
             show_selected_icon=False,
             on_change=on_expense_target_change,
             segments=[
-                ft.Segment(value="general", label=ft.Text("Общий")),
-                ft.Segment(value="car", label=ft.Text("Машина")),
-                ft.Segment(value="tenant", label=ft.Text("Водитель")),
+                ft.Segment(value="general", label=ft.Text(localization.target_general)),
+                ft.Segment(value="car", label=ft.Text(localization.target_car)),
+                ft.Segment(value="tenant", label=ft.Text(localization.target_driver)),
             ],
         )
 
@@ -2073,7 +2112,7 @@ class FinanceBuilder(Builder):
                         db_payment = db.get(Payment, payment_id)
                         if db_payment is None:
                             logger.warning(f"Payment ID={payment_id} not found during update.")
-                            error_text.value = "Операция не найдена."
+                            error_text.value = f"{localization.operation_not_found}."
                             error_container.visible = True
                             self.page.update()
                             return
@@ -2119,7 +2158,7 @@ class FinanceBuilder(Builder):
                 logger.exception(
                     f"Failed to {'update' if is_edit else 'create'} payment."
                 )
-                error_text.value = "Не удалось сохранить операцию."
+                error_text.value = localization.operation_save_failed
                 error_container.visible = True
                 self.page.update()
                 return
@@ -2173,7 +2212,7 @@ class FinanceBuilder(Builder):
                                 )
                     except Exception:
                         logger.exception(f"Failed to delete payment ID={payment_id}.")
-                        error_text.value = "Не удалось удалить операцию."
+                        error_text.value = localization.operation_delete_failed
                         error_container.visible = True
                         self.page.update()
                         return
@@ -2185,13 +2224,12 @@ class FinanceBuilder(Builder):
                             await res
 
                 del_msg = (
-                    "Операция из выписки Сбербанка будет удалена. При повторной загрузке "
-                    "выписки за этот период она может добавиться снова."
+                    localization.delete_parsed_operation_confirm
                     if is_parsed_edit
-                    else "Операция будет удалена из базы данных безвозвратно."
+                    else localization.delete_operation_confirm
                 )
                 del_dialog = ft.AlertDialog(
-                    title=ft.Text("Удалить операцию?"),
+                    title=ft.Text(localization.delete_operation_title),
                     content=ft.Text(del_msg),
                     actions=[
                         ft.TextButton(localization.back, on_click=close_dialog),
@@ -2218,7 +2256,7 @@ class FinanceBuilder(Builder):
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
                 ft.Text(
-                    f"✏️ Операция #{payment_id}"
+                    localization.edit_operation_header.format(payment_id=payment_id)
                     if is_edit
                     else f"💰 {localization.new_operation}",
                     size=20,
@@ -2261,7 +2299,9 @@ class FinanceBuilder(Builder):
                                 color=ft.Colors.ON_SECONDARY_CONTAINER,
                             ),
                             ft.Text(
-                                f"Выписка Сбербанка (сумма и дата зафиксированы){desc_line}",
+                                localization.sberbank_statement_readonly_hint.format(
+                                    desc_line=desc_line
+                                ),
                                 size=12,
                                 color=ft.Colors.ON_SECONDARY_CONTAINER,
                                 expand=True,

@@ -148,13 +148,15 @@ class RentalBuilder(Builder):
 
         def open_rental_sheet(rental: Rental) -> None:
             """Открывает всплывающую снизу панель с информацией об аренде."""
-            tenant_name = rental.tenant.name if rental.tenant else "Не указан"
+            tenant_name = (
+                rental.tenant.name if rental.tenant else localization.not_specified
+            )
             tenant_phone = rental.tenant.phone_number if rental.tenant else "—"
             start_str = rental.start_date.strftime("%d.%m.%Y")
             end_str = (
                 rental.end_date.strftime("%d.%m.%Y")
                 if rental.end_date
-                else "Открытая дата"
+                else localization.open_date
             )
             _, status_label = self._rental_status_style(rental, date.today())
 
@@ -176,7 +178,10 @@ class RentalBuilder(Builder):
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
                                     ft.Text(
-                                        f"Аренда #{rental.id} • {status_label}",
+                                        localization.rental_header_status.format(
+                                            rental_id=rental.id,
+                                            status_label=status_label,
+                                        ),
                                         size=18,
                                         weight=ft.FontWeight.BOLD,
                                     ),
@@ -185,16 +190,25 @@ class RentalBuilder(Builder):
                             ),
                             ft.Divider(height=1),
                             ft.Text(
-                                f"Водитель: {tenant_name}",
+                                localization.driver_label.format(
+                                    tenant_name=tenant_name
+                                ),
                                 size=15,
                                 weight=ft.FontWeight.W_500,
                             ),
                             ft.Text(
-                                f"Телефон: {tenant_phone}",
+                                localization.phone_label.format(
+                                    tenant_phone=tenant_phone
+                                ),
                                 size=14,
                                 color=ft.Colors.GREY_600,
                             ),
-                            ft.Text(f"Период: {start_str} — {end_str}", size=14),
+                            ft.Text(
+                                localization.period_range_label.format(
+                                    start_str=start_str, end_str=end_str
+                                ),
+                                size=14,
+                            ),
                             ft.Row(
                                 spacing=10,
                                 controls=[
@@ -274,7 +288,7 @@ class RentalBuilder(Builder):
                 empty_msg = (
                     localization.no_added_rentals
                     if db_total_count == 0
-                    else "По заданным фильтрам аренд не найдено"
+                    else localization.no_rentals_filtered
                 )
                 rental_cards_col.controls.append(
                     ft.Container(
@@ -313,7 +327,7 @@ class RentalBuilder(Builder):
             self.page.update()
 
         rentals_search_field = ft.TextField(
-            hint_text="Поиск по машине, номеру, водителю...",
+            hint_text=localization.search_rentals_hint,
             prefix_icon=ft.Icons.SEARCH,
             dense=True,
             on_change=on_rentals_search_change,
@@ -326,18 +340,30 @@ class RentalBuilder(Builder):
             show_selected_icon=False,
             on_change=on_rentals_status_change,
             segments=[
-                ft.Segment(value="all", label=ft.Text("Все")),
+                ft.Segment(value="all", label=ft.Text(localization.all_items)),
                 ft.Segment(
                     value="active",
-                    label=ft.Text("Актив." if is_mobile else "Активные"),
+                    label=ft.Text(
+                        localization.active_short
+                        if is_mobile
+                        else localization.active_plural
+                    ),
                 ),
                 ft.Segment(
                     value="completed",
-                    label=ft.Text("Заверш." if is_mobile else "Завершённые"),
+                    label=ft.Text(
+                        localization.completed_short
+                        if is_mobile
+                        else localization.completed_plural
+                    ),
                 ),
                 ft.Segment(
                     value="cancelled",
-                    label=ft.Text("Отмен." if is_mobile else "Отменённые"),
+                    label=ft.Text(
+                        localization.cancelled_short
+                        if is_mobile
+                        else localization.cancelled_plural
+                    ),
                 ),
             ],
         )
@@ -364,12 +390,12 @@ class RentalBuilder(Builder):
         today_button = (
             ft.IconButton(
                 icon=ft.Icons.TODAY,
-                tooltip="Сегодня",
+                tooltip=localization.today,
                 on_click=scroll_to_today,
             )
             if is_mobile
             else ft.TextButton(
-                "Сегодня",
+                localization.today,
                 icon=ft.Icons.TODAY,
                 on_click=scroll_to_today,
             )
@@ -392,12 +418,12 @@ class RentalBuilder(Builder):
                 ft.Segment(
                     value="calendar",
                     icon=ft.Icon(ft.Icons.CALENDAR_MONTH),
-                    label=None if is_mobile else ft.Text("Календарь"),
+                    label=None if is_mobile else ft.Text(localization.calendar_view),
                 ),
                 ft.Segment(
                     value="list",
                     icon=ft.Icon(ft.Icons.VIEW_LIST),
-                    label=None if is_mobile else ft.Text("Список"),
+                    label=None if is_mobile else ft.Text(localization.list_view),
                 ),
             ],
         )
@@ -525,19 +551,19 @@ class RentalBuilder(Builder):
                 controls=[
                     metric_card(
                         ft.Icons.DIRECTIONS_CAR_FILLED,
-                        "Свободно сегодня",
+                        localization.free_today,
                         free_cars,
                         ft.Colors.GREEN_600,
                     ),
                     metric_card(
                         ft.Icons.LOGIN,
-                        "Выдачи сегодня",
+                        localization.pickups_today,
                         pickups_today,
                         ft.Colors.BLUE_500,
                     ),
                     metric_card(
                         ft.Icons.LOGOUT,
-                        "Возвраты сегодня",
+                        localization.returns_today,
                         returns_today,
                         ft.Colors.ORANGE_600,
                     ),
@@ -575,7 +601,7 @@ class RentalBuilder(Builder):
 
         # --- 1. УГЛОВОЙ ЗАГОЛОВОК И ШАПКА ДАТ ---
         corner_cell = ft.Container(
-            content=ft.Text("Автомобиль", weight=ft.FontWeight.BOLD, size=13),
+            content=ft.Text(localization.vehicle, weight=ft.FontWeight.BOLD, size=13),
             width=LEFT_COL_WIDTH,
             height=HEADER_HEIGHT,
             padding=ft.Padding.only(left=12),
@@ -698,7 +724,9 @@ class RentalBuilder(Builder):
                 offset_days = (visible_start - window_start).days
                 duration_days = (visible_end - visible_start).days + 1
 
-                tenant_name = rental.tenant.name if rental.tenant else "Без водителя"
+                tenant_name = (
+                    rental.tenant.name if rental.tenant else localization.no_driver
+                )
                 bar_color, status_label = self._rental_status_style(rental, anchor_date)
 
                 rental_bar = ft.Container(
@@ -1061,7 +1089,7 @@ class RentalBuilder(Builder):
                             localization.car_unavailable,  # запасной текст по умолчанию
                         )
                         form_error.visible = True
-                        show_error("Машина уже в аренде.")
+                        show_error(localization.car_already_rented)
 
             form_error.update()
             dates_info_text.update()
@@ -1403,7 +1431,7 @@ class RentalBuilder(Builder):
             ft.Text(rental.notes, italic=True) if rental.notes else ft.Container()
         )
 
-        confirm_word = "ПОДТВЕРДИТЬ"
+        confirm_word = localization.confirm_word
 
         def on_confirm_input_change(e: ft.ControlEvent) -> None:
             is_ready = (confirm_input.value or "").strip() == confirm_word
@@ -1435,7 +1463,9 @@ class RentalBuilder(Builder):
                             f"Rental ID={rental_id} not found during deletion."
                         )
                 self.page.pop_dialog()
-                self.page.overlay.append(self.build_snack_bar("Аренда удалена"))
+                self.page.overlay.append(
+                    self.build_snack_bar(localization.rental_deleted)
+                )
                 await self.page.push_route("/rentals")
             except Exception:
                 logger.exception(f"Failed to delete rental ID={rental_id}.")
@@ -1445,7 +1475,7 @@ class RentalBuilder(Builder):
             self.page.pop_dialog()
 
         confirm_btn = ft.TextButton(
-            "Да",
+            localization.yes,
             on_click=confirm_delete,
             disabled=True,
             style=ft.ButtonStyle(color=ft.Colors.RED_500),
@@ -1453,12 +1483,12 @@ class RentalBuilder(Builder):
 
         delete_dialog = ft.AlertDialog(
             modal=True,
-            title=ft.Text("Удалить аренду?"),
+            title=ft.Text(localization.delete_rental_title),
             content=ft.Column(
                 [
                     ft.Text(
-                        f"Аренда #{rental_id} будет удалена без возможности восстановления. "
-                        f'Для подтверждения введите "{confirm_word}" и нажмите «Да».'
+                        f"{localization.delete_rental_message.format(rental_id=rental_id)} "
+                        f"{localization.confirm_action_hint.format(confirm_word=confirm_word)}"
                     ),
                     confirm_input,
                 ],
@@ -1477,7 +1507,7 @@ class RentalBuilder(Builder):
             self.page.show_dialog(delete_dialog)
 
         delete_button = ft.Button(
-            "Удалить аренду",
+            localization.delete_rental_tooltip,
             icon=ft.Icons.DELETE,
             bgcolor=ft.Colors.RED_500,
             color=ft.Colors.WHITE,
@@ -1485,7 +1515,7 @@ class RentalBuilder(Builder):
         )
 
         add_payment_button = ft.Button(
-            "Принять оплату",
+            localization.accept_payment,
             icon=ft.Icons.PAYMENTS_OUTLINED,
             on_click=lambda _: self.page.navigate(f"/add_payment/{rental_id}"),
         )

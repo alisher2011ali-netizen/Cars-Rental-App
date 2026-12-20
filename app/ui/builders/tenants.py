@@ -129,7 +129,7 @@ class TenantBuilder(Builder):
                                     color=ft.Colors.GREY_400,
                                 ),
                                 ft.Text(
-                                    "По заданным фильтрам водителей не найдено",
+                                    localization.no_tenants_filtered,
                                     size=16,
                                     color=ft.Colors.ON_SURFACE_VARIANT,
                                     text_align=ft.TextAlign.CENTER,
@@ -150,7 +150,7 @@ class TenantBuilder(Builder):
             self.page.update()
 
         search_field = ft.TextField(
-            hint_text="Поиск по имени или телефону...",
+            hint_text=localization.search_tenants_hint,
             prefix_icon=ft.Icons.SEARCH,
             dense=True,
             on_change=on_search_change,
@@ -162,9 +162,9 @@ class TenantBuilder(Builder):
             show_selected_icon=False,
             on_change=on_status_change,
             segments=[
-                ft.Segment(value="active", label=ft.Text("Активные")),
-                ft.Segment(value="debt", label=ft.Text("С долгом")),
-                ft.Segment(value="archived", label=ft.Text("Архив")),
+                ft.Segment(value="active", label=ft.Text(localization.active_plural)),
+                ft.Segment(value="debt", label=ft.Text(localization.with_debt)),
+                ft.Segment(value="archived", label=ft.Text(localization.archive)),
             ],
         )
 
@@ -292,7 +292,7 @@ class TenantBuilder(Builder):
                                 height=150,
                                 fit=ft.BoxFit.COVER,
                                 border_radius=8,
-                                tooltip="Убрать документ",
+                                tooltip=localization.remove_document,
                             ),
                             on_tap=lambda _, idx=idx: open_gallery(idx),
                         ),
@@ -304,7 +304,7 @@ class TenantBuilder(Builder):
             [
                 ft.IconButton(avatar_preview, on_click=pick_avatar_click),
                 ft.Text(
-                    "Загрузить аватар",
+                    localization.upload_avatar,
                     size=14,
                 ),
             ],
@@ -320,7 +320,9 @@ class TenantBuilder(Builder):
         debt_sum_input = ft.TextField(label=localization.debt_in_total, width=300)
 
         docs_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=5)
-        add_docs_button = ft.Button("Загрузить документы", on_click=pick_docs_click)
+        add_docs_button = ft.Button(
+            localization.upload_documents, on_click=pick_docs_click
+        )
 
         input = ft.Container(
             content=ft.Column(
@@ -436,7 +438,7 @@ class TenantBuilder(Builder):
             )
 
         add_expense_btn = ft.Button(
-            "Добавить расход",
+            localization.add_expense,
             icon=ft.Icons.MONEY_OFF,
             on_click=lambda _, t_id=tenant.id: self.page.navigate(
                 f"/add_payment/tenant/{t_id}"
@@ -475,16 +477,18 @@ class TenantBuilder(Builder):
                         )
 
                 unarchive_dialog = ft.AlertDialog(
-                    title=ft.Text("Разархивировать водителя?"),
+                    title=ft.Text(localization.unarchive_tenant_title),
                     content=ft.Text(
-                        f"{tenant.name} вернётся в общий список активных водителей."
+                        localization.unarchive_tenant_message.format(
+                            tenant_name=tenant.name
+                        )
                     ),
                     actions=[
                         ft.TextButton(
                             localization.back, on_click=close_unarchive_dialog
                         ),
                         ft.TextButton(
-                            "Разархивировать",
+                            localization.unarchive,
                             on_click=confirm_unarchive,
                             style=ft.ButtonStyle(color=ft.Colors.GREEN_600),
                         ),
@@ -530,9 +534,7 @@ class TenantBuilder(Builder):
                     f"Blocked deletion/archiving of tenant ID={tenant.id}: active rental exists."
                 )
                 snack = ft.SnackBar(
-                    content=ft.Text(
-                        "⚠ Нельзя удалить или архивировать водителя с активной арендой."
-                    ),
+                    content=ft.Text(localization.tenant_has_active_rental_error),
                     bgcolor=ft.Colors.ERROR,
                     open=True,
                 )
@@ -594,21 +596,18 @@ class TenantBuilder(Builder):
                     )
 
             if is_permanent_delete:
-                dialog_title = "Удалить водителя?"
-                dialog_text = (
-                    f"У {tenant.name} нет истории аренд. Запись и связанные "
-                    "изображения будут удалены безвозвратно."
+                dialog_title = localization.delete_tenant_title
+                dialog_text = localization.delete_tenant_confirm.format(
+                    tenant_name=tenant.name
                 )
-                confirm_label = "Удалить навсегда"
+                confirm_label = localization.delete_forever
                 confirm_color = ft.Colors.ERROR
             else:
-                dialog_title = "Перенести в архив?"
-                dialog_text = (
-                    f"У {tenant.name} есть история аренд ({rentals_count} шт.), поэтому "
-                    "полное удаление недоступно. Водитель скроется из списков, но "
-                    "сохранится в истории и финансовой статистике."
+                dialog_title = localization.move_to_archive_title
+                dialog_text = localization.archive_tenant_confirm.format(
+                    tenant_name=tenant.name, rentals_count=rentals_count
                 )
-                confirm_label = "В архив"
+                confirm_label = localization.to_archive_btn
                 confirm_color = ft.Colors.ORANGE_600
 
             dialog = ft.AlertDialog(
@@ -633,15 +632,15 @@ class TenantBuilder(Builder):
         if is_tenant_archived:
             tenant_action_icon = ft.Icons.UNARCHIVE_OUTLINED
             tenant_action_color = ft.Colors.GREEN_600
-            tenant_action_tooltip = "Разархивировать"
+            tenant_action_tooltip = localization.unarchive
         elif has_rentals:
             tenant_action_icon = ft.Icons.ARCHIVE_OUTLINED
             tenant_action_color = ft.Colors.ORANGE_600
-            tenant_action_tooltip = "Перенести в архив"
+            tenant_action_tooltip = localization.move_to_archive
         else:
             tenant_action_icon = ft.Icons.DELETE_OUTLINE
             tenant_action_color = ft.Colors.ERROR
-            tenant_action_tooltip = "Удалить водителя"
+            tenant_action_tooltip = localization.delete_tenant_tooltip
 
         remove_tenant_button = ft.IconButton(
             icon=tenant_action_icon,

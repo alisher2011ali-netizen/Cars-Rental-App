@@ -24,6 +24,7 @@ from core.models import (
 from parsing.parser import process_sber_pdf
 from PIL import Image as PILImage
 from PIL import ImageOps
+from services.localization import localization
 from sqlalchemy import delete, select
 
 IMAGE_SUBDIRS: dict[str, str] = {
@@ -154,7 +155,7 @@ class Connector:
         target_url = (url or config.report_url).strip()
         if not target_url:
             logger.warning("Cannot send report: report_url is not configured.")
-            return False, "Адрес сервера для отправки отчёта не настроен."
+            return False, localization.server_url_not_configured
 
         log_path = Path(config.app_data_path) / "logs" / "app.log"
         if log_path.exists():
@@ -189,10 +190,12 @@ class Connector:
             logger.warning(
                 f"Report upload failed with status {response.status_code}: {response.text[:200]}"
             )
-            return False, f"Ошибка сервера: {response.status_code}"
+            return False, localization.server_error.format(
+                status_code=response.status_code
+            )
         except Exception:
             logger.exception(f"Failed to send diagnostic report to '{target_url}'.")
-            return False, "Не удалось подключиться к серверу."
+            return False, localization.server_connection_failed
 
     def _build_backup_bytes_sync(self) -> bytes:
         """Create a ZIP archive bytes buffer containing a consistent SQLite snapshot and images."""

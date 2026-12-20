@@ -124,7 +124,7 @@ class CarBuilder(Builder):
                         color=ft.Colors.GREY_400,
                     ),
                     ft.Text(
-                        "По заданным фильтрам машин не найдено",
+                        localization.no_cars_filtered,
                         size=16,
                         color=ft.Colors.ON_SURFACE_VARIANT,
                         text_align=ft.TextAlign.CENTER,
@@ -159,7 +159,7 @@ class CarBuilder(Builder):
             self.page.update()
 
         search_field = ft.TextField(
-            hint_text="Поиск по названию или госномеру...",
+            hint_text=localization.search_cars_hint,
             prefix_icon=ft.Icons.SEARCH,
             dense=True,
             on_change=on_search_change,
@@ -173,14 +173,22 @@ class CarBuilder(Builder):
             segments=[
                 ft.Segment(
                     value="active",
-                    label=ft.Text("Актив." if is_mobile else "Активные"),
+                    label=ft.Text(
+                        localization.active_short
+                        if is_mobile
+                        else localization.active_plural
+                    ),
                 ),
                 ft.Segment(
                     value="available",
-                    label=ft.Text("Своб." if is_mobile else "Свободные"),
+                    label=ft.Text(
+                        localization.available_short
+                        if is_mobile
+                        else localization.available_plural
+                    ),
                 ),
-                ft.Segment(value="rented", label=ft.Text("В аренде")),
-                ft.Segment(value="archived", label=ft.Text("Архив")),
+                ft.Segment(value="rented", label=ft.Text(localization.in_rental)),
+                ft.Segment(value="archived", label=ft.Text(localization.archive)),
             ],
         )
 
@@ -250,7 +258,7 @@ class CarBuilder(Builder):
             except ValueError:
                 logger.warning(f"Car creation rejected: invalid year '{year_str}'.")
                 snack = ft.SnackBar(
-                    ft.Text("⚠ Укажите год цифрами."),
+                    ft.Text(localization.invalid_year_digits),
                     bgcolor=ft.Colors.RED_500,
                     open=True,
                 )
@@ -399,8 +407,8 @@ class CarBuilder(Builder):
         open_gallery = self.build_image_gallery(
             car_images,
             on_delete=delete_car_image,
-            delete_confirm_title="Удалить фото?",
-            delete_confirm_text="Фотография будет удалена навсегда с устройства и из базы данных.",
+            delete_confirm_title=localization.delete_photo_title,
+            delete_confirm_text=localization.delete_photo_confirm,
         )
         render_car_images()
 
@@ -456,7 +464,7 @@ class CarBuilder(Builder):
             )
         else:
             active_rental_btn = ft.Button(
-                "Сдать в аренду",
+                localization.rent_out,
                 icon=ft.Icons.ADD_CIRCLE_OUTLINE,
                 on_click=lambda _, c_id=car.id: self.page.navigate(
                     f"/add_rental/{c_id}"
@@ -465,7 +473,7 @@ class CarBuilder(Builder):
             )
 
         add_expense_btn = ft.Button(
-            "Добавить расход",
+            localization.add_expense,
             icon=ft.Icons.MONEY_OFF,
             on_click=lambda _, c_id=car.id: self.page.navigate(
                 f"/add_payment/car/{c_id}"
@@ -503,16 +511,16 @@ class CarBuilder(Builder):
                         logger.exception(f"Failed to unarchive car ID={car.id}.")
 
                 unarchive_dialog = ft.AlertDialog(
-                    title=ft.Text("Разархивировать автомобиль?"),
+                    title=ft.Text(localization.unarchive_car_title),
                     content=ft.Text(
-                        f"{car.name} вернётся в общий список автомобилей и календарь аренд."
+                        localization.unarchive_car_message.format(car_name=car.name)
                     ),
                     actions=[
                         ft.TextButton(
                             localization.back, on_click=close_unarchive_dialog
                         ),
                         ft.TextButton(
-                            "Разархивировать",
+                            localization.unarchive,
                             on_click=confirm_unarchive,
                             style=ft.ButtonStyle(color=ft.Colors.GREEN_600),
                         ),
@@ -556,9 +564,7 @@ class CarBuilder(Builder):
                     f"Blocked deletion/archiving of car ID={car.id}: active rentals exist."
                 )
                 snack = ft.SnackBar(
-                    content=ft.Text(
-                        "⚠ Нельзя удалить или архивировать авто с активной арендой."
-                    ),
+                    content=ft.Text(localization.car_has_active_rental_error),
                     bgcolor=ft.Colors.ERROR,
                     open=True,
                 )
@@ -620,17 +626,16 @@ class CarBuilder(Builder):
 
             # Настраиваем тексты и цвета диалога под выбранный сценарий
             if is_permanent_delete:
-                dialog_title = "Удалить автомобиль?"
-                dialog_text = f"У {car.name} нет истории аренд. Запись и фотографии будут удалены безвозвратно."
-                confirm_label = "Удалить навсегда"
+                dialog_title = localization.delete_car_title
+                dialog_text = localization.delete_car_confirm.format(car_name=car.name)
+                confirm_label = localization.delete_forever
                 confirm_color = ft.Colors.ERROR
             else:
-                dialog_title = "Перенести в архив?"
-                dialog_text = (
-                    f"У {car.name} есть история аренд ({rentals_count} шт.), поэтому полное удаление недоступно. "
-                    "Автомобиль скроется из списков и календаря, но сохранится в финансовой статистике."
+                dialog_title = localization.move_to_archive_title
+                dialog_text = localization.archive_car_confirm.format(
+                    car_name=car.name, rentals_count=rentals_count
                 )
-                confirm_label = "В архив"
+                confirm_label = localization.to_archive_btn
                 confirm_color = ft.Colors.ORANGE_600
 
             dialog = ft.AlertDialog(
@@ -655,15 +660,15 @@ class CarBuilder(Builder):
         if is_car_archived:
             car_action_icon = ft.Icons.UNARCHIVE_OUTLINED
             car_action_color = ft.Colors.GREEN_600
-            car_action_tooltip = "Разархивировать"
+            car_action_tooltip = localization.unarchive
         elif has_car_rentals:
             car_action_icon = ft.Icons.ARCHIVE_OUTLINED
             car_action_color = ft.Colors.ORANGE_600
-            car_action_tooltip = "Перенести в архив"
+            car_action_tooltip = localization.move_to_archive
         else:
             car_action_icon = ft.Icons.DELETE_OUTLINE
             car_action_color = ft.Colors.ERROR
-            car_action_tooltip = "Удалить автомобиль"
+            car_action_tooltip = localization.delete_car_tooltip
 
         remove_car_button = ft.IconButton(
             icon=car_action_icon,
