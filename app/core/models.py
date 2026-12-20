@@ -269,6 +269,8 @@ class Payment(Base):
     Attributes:
         id (int): Primary key.
         rental_id (int | None): Foreign key referencing the rental, if applicable.
+        car_id (int | None): Foreign key referencing the car for direct car expenses.
+        tenant_id (int | None): Foreign key referencing the tenant for direct tenant operations.
         amount (Decimal): Transaction amount.
         type (PaymentType): Transaction flow direction.
         date (datetime): Transaction recording timestamp.
@@ -289,6 +291,12 @@ class Payment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     rental_id: Mapped[int | None] = mapped_column(
         ForeignKey("rentals.id"), nullable=True
+    )
+    car_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cars.id"), nullable=True
+    )
+    tenant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tenants.id"), nullable=True
     )
 
     amount: Mapped[Decimal] = mapped_column(DECIMAL)
@@ -312,12 +320,29 @@ class Payment(Base):
     description: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     rental: Mapped["Rental"] = relationship(back_populates="payments")
+    car: Mapped["Car | None"] = relationship()
+    tenant: Mapped["Tenant | None"] = relationship()
 
 
 def init_db() -> None:
     """Create database."""
     try:
         Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            payment_cols = {
+                row[1]
+                for row in conn.exec_driver_sql("PRAGMA table_info(payments)").fetchall()
+            }
+            if "car_id" not in payment_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE payments ADD COLUMN car_id INTEGER REFERENCES cars(id)"
+                )
+                logger.info("Migrated payments table: added car_id column.")
+            if "tenant_id" not in payment_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE payments ADD COLUMN tenant_id INTEGER REFERENCES tenants(id)"
+                )
+                logger.info("Migrated payments table: added tenant_id column.")
         logger.info(f"Database initialized at {db_path}")
     except Exception:
         logger.exception(f"Failed to initialize database at {db_path}")

@@ -869,41 +869,93 @@ class Builder:
         text_color: ft.ColorValue,
     ) -> ft.Container:
         """Create a financial card for manual payments."""
-        return ft.Container(
-            content=ft.Column(
+        date_dt = payment.processing_date or payment.date
+        date_str = date_dt.strftime("%d.%m.%Y") if date_dt else ""
+
+        subtitle_parts: list[str] = []
+        if payment.rental:
+            car_label = payment.rental.car.name if payment.rental.car else "—"
+            tenant_label = (
+                payment.rental.tenant.name if payment.rental.tenant else "—"
+            )
+            subtitle_parts.append(
+                f"{localization.rental} #{payment.rental.id} • {car_label} — {tenant_label}"
+            )
+        elif payment.car:
+            subtitle_parts.append(f"{localization.car}: {payment.car.name}")
+        elif payment.tenant:
+            subtitle_parts.append(f"{localization.tenants}: {payment.tenant.name}")
+
+        body_controls: list[ft.Control] = [
+            ft.Row(
                 [
                     ft.Row(
                         [
-                            ft.Row(
-                                [
-                                    ft.Text(
-                                        f"{payment_type}{formatted_amount}",
-                                        size=16,
-                                        weight=ft.FontWeight.BOLD,
-                                        color=text_color,
-                                    ),
-                                    ft.Text(
-                                        localization.currency,
-                                        size=14,
-                                        color=ft.Colors.ON_SURFACE_VARIANT,
-                                    ),
-                                ],
-                                spacing=5,
+                            ft.Text(
+                                f"{payment_type}{formatted_amount}",
+                                size=16,
+                                weight=ft.FontWeight.BOLD,
+                                color=text_color,
+                            ),
+                            ft.Text(
+                                localization.currency,
+                                size=14,
+                                color=ft.Colors.ON_SURFACE_VARIANT,
                             ),
                         ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        spacing=5,
                     ),
-                    ft.Text(
-                        f"{localization.notes}:\n{payment.notes}",
-                        size=14,
-                        color=ft.Colors.ON_SURFACE_VARIANT,
+                    ft.Row(
+                        [
+                            ft.Container(
+                                content=ft.Text(
+                                    payment.category,
+                                    size=11,
+                                    weight=ft.FontWeight.W_600,
+                                    color=ft.Colors.ON_SECONDARY_CONTAINER,
+                                ),
+                                padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                                border_radius=6,
+                                bgcolor=ft.Colors.with_opacity(0.15, ft.Colors.PRIMARY),
+                                visible=bool(payment.category),
+                            ),
+                            ft.Text(
+                                date_str,
+                                size=12,
+                                color=ft.Colors.ON_SURFACE_VARIANT,
+                            ),
+                        ],
+                        spacing=8,
                     ),
                 ],
-                spacing=5,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             ),
+        ]
+
+        if subtitle_parts:
+            body_controls.append(
+                ft.Text(
+                    " • ".join(subtitle_parts),
+                    size=13,
+                    weight=ft.FontWeight.W_500,
+                    color=ft.Colors.ON_SURFACE,
+                )
+            )
+
+        if payment.notes:
+            body_controls.append(
+                ft.Text(
+                    f"{localization.notes}: {payment.notes}",
+                    size=13,
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                )
+            )
+
+        return ft.Container(
+            content=ft.Column(body_controls, spacing=5),
             bgcolor=ft.Colors.SECONDARY_CONTAINER,
-            padding=10,
-            border_radius=8,
+            padding=12,
+            border_radius=10,
             border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
         )
 

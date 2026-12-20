@@ -1312,6 +1312,12 @@ class RentalBuilder(Builder):
             on_click=open_delete_dialog,
         )
 
+        add_payment_button = ft.Button(
+            "Принять оплату",
+            icon=ft.Icons.PAYMENTS_OUTLINED,
+            on_click=lambda _: self.page.navigate(f"/add_payment/{rental_id}"),
+        )
+
         content = ft.Column(
             [
                 ft.AppBar(
@@ -1326,7 +1332,10 @@ class RentalBuilder(Builder):
                 tenant_card,
                 finance_card,
                 notes_block,
-                delete_button,
+                ft.Row(
+                    [add_payment_button, delete_button],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
             ],
             spacing=15,
         )
