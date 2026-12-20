@@ -284,7 +284,7 @@ class FinanceBuilder(Builder):
             tenants_list = list(
                 db.scalars(
                     select(Tenant)
-                    .where(Tenant.is_archived == False)  # noqa: E712
+                    .where(Tenant.is_archived == False)
                     .order_by(Tenant.name.asc())
                 ).all()
             )
