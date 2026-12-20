@@ -290,7 +290,9 @@ class RentalBuilder(Builder):
             r.car_id
             for r in rentals
             if r.status == RentalStatus.active
-            and r.start_date.date() <= today <= (r.end_date.date() if r.end_date else today)
+            and r.start_date.date()
+            <= today
+            <= (r.end_date.date() if r.end_date else today)
         }
         free_cars = sum(
             1
@@ -310,9 +312,7 @@ class RentalBuilder(Builder):
             and r.end_date.date() == today
         )
 
-        def metric_card(
-            icon: str, label: str, value: int, color: str
-        ) -> ft.Container:
+        def metric_card(icon: str, label: str, value: int, color: str) -> ft.Container:
             return ft.Container(
                 expand=True,
                 padding=ft.Padding.symmetric(horizontal=14, vertical=10),
@@ -435,7 +435,9 @@ class RentalBuilder(Builder):
                     width=DAY_WIDTH,
                     height=HEADER_HEIGHT,
                     alignment=ft.Alignment.CENTER,
-                    bgcolor=ft.Colors.BLUE_400 if is_today else ft.Colors.SURFACE_CONTAINER_LOW,
+                    bgcolor=ft.Colors.BLUE_400
+                    if is_today
+                    else ft.Colors.SURFACE_CONTAINER_LOW,
                     border=ft.Border.only(
                         bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
                         right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT),
@@ -531,9 +533,7 @@ class RentalBuilder(Builder):
                 duration_days = (visible_end - visible_start).days + 1
 
                 tenant_name = rental.tenant.name if rental.tenant else "Без водителя"
-                bar_color, status_label = self._rental_status_style(
-                    rental, anchor_date
-                )
+                bar_color, status_label = self._rental_status_style(rental, anchor_date)
 
                 rental_bar = ft.Container(
                     content=ft.Text(
@@ -641,7 +641,7 @@ class RentalBuilder(Builder):
 
         if is_mobile:
             return {
-                "left_col_width": 90,
+                "left_col_width": 100,
                 "day_width": 44,
                 "row_height": 44,
                 "header_height": 34,
@@ -734,9 +734,16 @@ class RentalBuilder(Builder):
             self.page.overlay.append(snack)
             return self.build_rentals_view()
 
+        if car_id is not None and not any(cid == car_id for cid, _ in cars):
+            logger.warning(
+                f"Preselected car_id={car_id} not found in cars list, falling back to car_id={cars[0][0]}."
+            )
+            selected_car_id = cars[0][0]
+        else:
+            selected_car_id = car_id if car_id is not None else cars[0][0]
         car_dropdown = ft.Dropdown(
             options=[ft.DropdownOption(key=str(cid), text=text) for cid, text in cars],
-            value=str(car_id or cars[0][0]),
+            value=str(selected_car_id),
             width=300,
         )
         tenant_dropdown = ft.Dropdown(
@@ -1032,7 +1039,9 @@ class RentalBuilder(Builder):
             # Загружаем аренду; если не найдена — показываем уведомление и возвращаем список аренд
             rental = db.get(Rental, rental_id)
             if rental is None:
-                logger.warning(f"Rental ID={rental_id} not found when building details view.")
+                logger.warning(
+                    f"Rental ID={rental_id} not found when building details view."
+                )
                 snack = ft.SnackBar(
                     ft.Text(localization.rental_not_found),
                     bgcolor=ft.Colors.RED_500,

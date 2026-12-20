@@ -16,6 +16,7 @@ from core.models import (
 from parsing.parser import process_sber_pdf
 from PIL import Image as PILImage
 from PIL import ImageOps
+from sqlalchemy import select
 
 IMAGE_SUBDIRS: dict[str, str] = {
     "car_photo": "cars/photos",
@@ -81,11 +82,36 @@ class Connector:
         return dst_path
 
     def save_statement(self, file_path: str) -> bool:
-        """Parse an external bank PDF statement and persist all extracted payments."""
+        """Parse an external bank PDF statement and persist new transactions, skipping duplicates."""
         try:
             data = process_sber_pdf(file_path)
             with session_factory() as db:
+                existing_codes = set(
+                    db.scalars(
+                        select(Payment.authorisation_code).where(
+                            Payment.authorisation_code.is_not(None)
+                        )
+                    ).all()
+                )
+                added_count = 0
+                skipped_count = 0
+
                 for payment in data:
+                    raw_code = payment.get("authorisation_code")
+                    code: int | None = None
+                    if raw_code not in (None, ""):
+                        try:
+                            code = int(raw_code)
+                        except (TypeError, ValueError):
+                            logger.warning(
+                                f"Invalid authorisation_code '{raw_code}' in statement '{file_path}'."
+                            )
+                            code = None
+
+                    if code is not None and code in existing_codes:
+                        skipped_count += 1
+                        continue
+
                     # Infer transaction direction based on sign since raw statements combine both flows
                     payment["type"] = (
                         PaymentType.income
@@ -96,9 +122,12 @@ class Connector:
 
                     new_payment = Payment(is_parsed=True, **payment)
                     db.add(new_payment)
+                    if code is not None:
+                        existing_codes.add(code)
+                    added_count += 1
                 db.commit()
             logger.info(
-                f"Statement '{file_path}' parsed successfully: {len(data)} payments imported."
+                f"Statement '{file_path}' parsed successfully: {added_count} imported, {skipped_count} duplicates skipped."
             )
             return True
 

@@ -4,7 +4,15 @@ from datetime import datetime
 from pathlib import Path
 
 import flet as ft
-from core.models import Car, CarStatus, Image, ImageType, Rental, session_factory
+from core.models import (
+    Car,
+    CarStatus,
+    Image,
+    ImageType,
+    Rental,
+    RentalStatus,
+    session_factory,
+)
 from services.localization import localization
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
@@ -297,15 +305,32 @@ class CarBuilder(Builder):
             localization.add_photo, icon=ft.Icons.ADD, on_click=on_add_photo_click
         )
 
-        active_rental_btn = ft.Container()
-        if car.rentals:
-            # Select the most recent lease chronologically assuming list preserves append order
-            active_rental = car.rentals[-1]
+        now = datetime.now()
+        active_rental = next(
+            (
+                r
+                for r in reversed(car.rentals)
+                if r.status == RentalStatus.active
+                and r.start_date <= now
+                and (r.end_date is None or r.end_date >= now)
+            ),
+            None,
+        )
+        if active_rental is not None:
             active_rental_btn = ft.Button(
                 f"{localization.current_rental} #{active_rental.id}",
                 icon=ft.Icons.KEY,
                 on_click=lambda _, r_id=active_rental.id: self.page.navigate(
                     f"/rentals/{r_id}"
+                ),
+                icon_color=ft.Colors.PRIMARY,
+            )
+        else:
+            active_rental_btn = ft.Button(
+                "Сдать в аренду",
+                icon=ft.Icons.ADD_CIRCLE_OUTLINE,
+                on_click=lambda _, c_id=car.id: self.page.navigate(
+                    f"/add_rental/{c_id}"
                 ),
                 icon_color=ft.Colors.PRIMARY,
             )
@@ -761,12 +786,12 @@ class CarBuilder(Builder):
         def handle_save(e: ft.ControlEvent) -> None:
             """Валидирует поля, сохраняет изменения в БД и вызывает on_saved."""
             name = (name_field.value).strip()
-            year_str = (year_field.value).strip()
+            year = year_field.value
             plate = (plate_field.value).strip()
             region = (region_field.value).strip()
             status = status_dropdown.value
 
-            if not name or not year_str:
+            if not name or not year:
                 logger.warning(
                     f"Car ID={car.id} edit validation failed: empty name or year."
                 )
@@ -775,7 +800,7 @@ class CarBuilder(Builder):
                 else:
                     name_field.border = self.black_border
 
-                if not year_str:
+                if not year:
                     year_field.border = self.red_border
                 else:
                     year_field.border = self.black_border
@@ -800,7 +825,7 @@ class CarBuilder(Builder):
                         return
 
                     car_to_update.name = name
-                    car_to_update.year = int(year_str)
+                    car_to_update.year = year
                     car_to_update.plate_number = plate
                     car_to_update.region_code = region
                     car_to_update.status = status

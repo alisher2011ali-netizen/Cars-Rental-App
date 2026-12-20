@@ -76,6 +76,10 @@ class UIRouter:
                 car_id = int(troute.car_id)
                 start_day = datetime.fromisoformat(troute.start_day)
                 view = RentalBuilder(self.page).build_add_rental_view(car_id, start_day)
+            elif troute.match("/add_rental/:car_id(\\d+)"):
+                view = RentalBuilder(self.page).build_add_rental_view(
+                    car_id=int(troute.car_id)
+                )
             else:
                 match e.route:
                     case "/welcome":
