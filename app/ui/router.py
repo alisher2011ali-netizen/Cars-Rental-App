@@ -128,23 +128,19 @@ class UIRouter:
             view = self._build_error_view(str(ex), e.route)
 
         try:
-            view.route = e.route  # Обязательно сохраняем маршрут внутри самого View
+            view.route = e.route
             if view.data != "custom_scroll":
                 view.scroll = ft.ScrollMode.AUTO
 
-            # Если перешли на вкладку нижнего меню — очищаем историю,
-            # иначе — кладем новый экран поверх предыдущего в стек
             if is_root_route:
                 self.page.views.clear()
                 self.page.views.append(view)
             else:
-                # Ищем, есть ли такой маршрут уже в стеке
                 existing_index = next(
                     (i for i, v in enumerate(self.page.views) if v.route == e.route),
                     None,
                 )
                 if existing_index is not None:
-                    # Обрезаем всё, что было поверх этого маршрута, и обновляем сам экран
                     self.page.views = self.page.views[:existing_index]
                     self.page.views.append(view)
                 else:
