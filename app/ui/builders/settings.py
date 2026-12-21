@@ -2,6 +2,7 @@ import logging
 from datetime import datetime
 
 import flet as ft
+from core.config import config
 from services.localization import localization
 from ui.builders.base import Builder
 
@@ -279,7 +280,7 @@ class SettingsBuilder(Builder):
         )
 
         footer = ft.Text(
-            f"{localization.app_name} • v1.0.0",
+            f"{localization.app_name} • v{config.app_version}",
             size=12,
             color=ft.Colors.ON_SURFACE_VARIANT,
             text_align=ft.TextAlign.CENTER,
@@ -400,6 +401,139 @@ class SettingsBuilder(Builder):
             ),
         )
 
+        # --- Восстановление из резервной копии ---
+        restore_picker = ft.FilePicker()
+        restore_spinner = ft.ProgressRing(
+            width=18,
+            height=18,
+            stroke_width=2,
+            visible=False,
+        )
+
+        async def on_restore_backup(e: ft.ControlEvent) -> None:
+            try:
+                files = await restore_picker.pick_files(
+                    allow_multiple=False,
+                    file_type=ft.FilePickerFileType.CUSTOM,
+                    allowed_extensions=["zip"],
+                )
+            except Exception:
+                logger.exception("Failed to pick backup ZIP file.")
+                return
+
+            if not files or not files[0].path:
+                return
+
+            selected_path = files[0].path
+
+            def close_restore_dialog(ev: ft.ControlEvent) -> None:
+                restore_dialog.open = False
+                self.page.update()
+
+            async def confirm_restore(ev: ft.ControlEvent) -> None:
+                restore_dialog.open = False
+                restore_btn.disabled = True
+                restore_spinner.visible = True
+                self.page.update()
+
+                try:
+                    ok, err_msg = await self.connector.restore_backup(selected_path)
+                    if ok:
+                        snack = ft.SnackBar(
+                            content=ft.Text(localization.restore_success),
+                            bgcolor=ft.Colors.GREEN_600,
+                            open=True,
+                        )
+                    else:
+                        snack = ft.SnackBar(
+                            content=ft.Text(err_msg or localization.restore_failed),
+                            bgcolor=ft.Colors.ERROR,
+                            open=True,
+                        )
+                    self.page.overlay.append(snack)
+                except Exception:
+                    logger.exception("Failed to restore backup archive.")
+                    self.page.overlay.append(
+                        ft.SnackBar(
+                            content=ft.Text(localization.restore_failed),
+                            bgcolor=ft.Colors.ERROR,
+                            open=True,
+                        )
+                    )
+                finally:
+                    restore_btn.disabled = False
+                    restore_spinner.visible = False
+                    self.page.update()
+
+            restore_dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text(localization.restore_confirm_title),
+                content=ft.Text(localization.restore_confirm_message),
+                actions=[
+                    ft.TextButton(localization.cancel, on_click=close_restore_dialog),
+                    ft.TextButton(
+                        localization.yes,
+                        on_click=confirm_restore,
+                        style=ft.ButtonStyle(color=ft.Colors.PRIMARY),
+                    ),
+                ],
+            )
+            if restore_dialog not in self.page.overlay:
+                self.page.overlay.append(restore_dialog)
+            restore_dialog.open = True
+            self.page.update()
+
+        restore_btn = ft.Button(
+            localization.restore_backup_btn,
+            icon=ft.Icons.RESTORE,
+            on_click=on_restore_backup,
+        )
+
+        restore_card = ft.Container(
+            padding=16,
+            border_radius=14,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            content=ft.Column(
+                spacing=12,
+                controls=[
+                    ft.Row(
+                        spacing=10,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.SETTINGS_BACKUP_RESTORE,
+                                color=ft.Colors.PRIMARY,
+                                size=22,
+                            ),
+                            ft.Column(
+                                spacing=2,
+                                expand=True,
+                                controls=[
+                                    ft.Text(
+                                        localization.restore_title,
+                                        size=16,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=ft.Colors.ON_SURFACE,
+                                    ),
+                                    ft.Text(
+                                        localization.restore_subtitle,
+                                        size=12,
+                                        color=ft.Colors.ON_SURFACE_VARIANT,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.END,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=10,
+                        controls=[restore_spinner, restore_btn],
+                    ),
+                ],
+            ),
+        )
+
         # --- Очистка всех данных с подтверждением "ПОДТВЕРДИТЬ" ---
         confirm_word = localization.confirm_word
 
@@ -474,7 +608,7 @@ class SettingsBuilder(Builder):
             localization.clear_data_btn,
             icon=ft.Icons.DELETE_FOREVER,
             bgcolor=ft.Colors.ERROR,
-            color=ft.Colors.WHITE,
+            color=ft.Colors.ON_ERROR,
             on_click=open_clear_data_dialog,
         )
 
@@ -527,6 +661,7 @@ class SettingsBuilder(Builder):
             content=ft.Column(
                 [
                     backup_card,
+                    restore_card,
                     clear_data_card,
                 ],
                 spacing=16,

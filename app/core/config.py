@@ -1,11 +1,16 @@
 import os
+from dataclasses import dataclass, field
 
-from pydantic import BaseModel
 
+@dataclass
+class Config:
+    """Application runtime configuration."""
 
-class Config(BaseModel):
-    app_data_path: str = os.getenv("FLET_APP_STORAGE_DATA", os.getcwd())
+    app_data_path: str = field(
+        default_factory=lambda: os.getenv("FLET_APP_STORAGE_DATA", os.getcwd())
+    )
     report_url: str = "https://alisher-company.com/api/report"
+    app_version: str = "1.0.0"
 
 
 config = Config()

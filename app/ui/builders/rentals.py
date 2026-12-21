@@ -1074,7 +1074,7 @@ class RentalBuilder(Builder):
                 )
                 total_price_text.value = f"{localization.total_to_be_paid}: {data['total']:.2f} {localization.currency}"
 
-                if car_dropdown.value:
+                if car_dropdown.value and data["count"] >= 1:
                     with session_factory() as db:
                         available, error_code = self.is_car_available(
                             db=db,
@@ -1086,14 +1086,15 @@ class RentalBuilder(Builder):
                         form_error.value = getattr(
                             localization,
                             error_code,
-                            localization.car_unavailable,  # запасной текст по умолчанию
+                            localization.car_unavailable,
                         )
                         form_error.visible = True
-                        show_error(localization.car_already_rented)
 
             form_error.update()
             dates_info_text.update()
             total_price_text.update()
+
+        car_dropdown.on_select = lambda _: recalculate_total()
 
         def on_date_change() -> None:
             start_button.text = (
@@ -1155,17 +1156,18 @@ class RentalBuilder(Builder):
                         logger.warning(
                             f"Rental creation blocked for car_id={car_id}, tenant_id={tenant_id}: {error_code}."
                         )
-                        form_error.value = getattr(
-                            localization,
-                            error_code,
-                            localization.car_unavailable,  # запасной текст по умолчанию
+                        show_error(
+                            getattr(
+                                localization,
+                                error_code,
+                                localization.car_unavailable,
+                            )
                         )
-                        form_error.visible = True
                         return
 
                     initial_status = (
                         RentalStatus.completed
-                        if data["end"] is not None and data["end"] < datetime.now()
+                        if data["end"] is not None and data["end"] < date.today()
                         else RentalStatus.active
                     )
                     new_rental = Rental(
@@ -1522,14 +1524,6 @@ class RentalBuilder(Builder):
 
         content = ft.Column(
             [
-                ft.AppBar(
-                    leading=ft.Icons.ARROW_BACK,
-                    title=ft.Text(
-                        localization.rental,
-                        size=24,
-                        weight=ft.FontWeight.BOLD,
-                    ),
-                ),
                 car_card,
                 tenant_card,
                 finance_card,
@@ -1546,7 +1540,13 @@ class RentalBuilder(Builder):
             route=f"/rentals/{rental_id}",
             navigation_bar=self.get_nav_bar(0),
             scroll=ft.ScrollMode.AUTO,
-            controls=[ft.Container(content=content, padding=20)],
+            controls=[
+                ft.AppBar(
+                    title=ft.Text(f"{localization.rental} #{rental_id}"),
+                    leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
+                ),
+                ft.Container(content=content, padding=20),
+            ],
         )
 
     @staticmethod

@@ -284,5 +284,16 @@
   "clear_all_data_dialog_title": "Clear all data?",
   "clear_all_data_warning": "All cars, drivers, rentals, payments, and saved images will be permanently deleted.",
   "all_data_cleared": "All data cleared.",
-  "clear_data_failed": "Failed to clear data."
+  "clear_data_failed": "Failed to clear data.",
+  "status_upcoming": "Upcoming",
+  "status_active": "Active",
+  "status_finished": "Finished",
+  "restore_title": "Restore Data",
+  "restore_subtitle": "Restores the database (main.db) and images from a backup archive",
+  "restore_backup_btn": "Restore backup",
+  "restore_confirm_title": "Restore from backup?",
+  "restore_confirm_message": "Current data and images will be replaced with the selected backup. Continue?",
+  "restore_success": "Data restored successfully!",
+  "restore_failed": "Failed to restore data from backup.",
+  "restore_invalid_archive": "The selected file is not a valid backup archive."
 }

@@ -50,7 +50,7 @@
 * **UI Framework:** [Flet](https://flet.dev/) (проверено на `1.1.4`)
 * **База данных и ORM:** SQLite + SQLAlchemy (`2.1.6`)
 * **Парсинг PDF:** `pdfminer.six`
-* **Прочие библиотеки:** `pydantic`, `pillow`, `Unidecode`
+* **Прочие библиотеки:** `pillow`, `Unidecode`, `httpx`
 
 ---
 

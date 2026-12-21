@@ -93,9 +93,7 @@ class UIRouter:
                     rental_id=int(troute.rental_id)
                 )
             elif troute.match("/payments/:id(\\d+)"):
-                view = FinanceBuilder(self.page).build_edit_payment_view(
-                    int(troute.id)
-                )
+                view = FinanceBuilder(self.page).build_edit_payment_view(int(troute.id))
             else:
                 match e.route:
                     case "/welcome":
@@ -138,9 +136,19 @@ class UIRouter:
             # иначе — кладем новый экран поверх предыдущего в стек
             if is_root_route:
                 self.page.views.clear()
-
-            self.page.views.append(view)
-            self.page.update()
+                self.page.views.append(view)
+            else:
+                # Ищем, есть ли такой маршрут уже в стеке
+                existing_index = next(
+                    (i for i, v in enumerate(self.page.views) if v.route == e.route),
+                    None,
+                )
+                if existing_index is not None:
+                    # Обрезаем всё, что было поверх этого маршрута, и обновляем сам экран
+                    self.page.views = self.page.views[:existing_index]
+                    self.page.views.append(view)
+                else:
+                    self.page.views.append(view)
             logger.info(f"Navigated to route '{e.route}'.")
         except Exception:
             logger.exception(

@@ -19,6 +19,8 @@ from core.models import (
     PaymentType,
     Rental,
     Tenant,
+    engine,
+    init_db,
     session_factory,
 )
 from parsing.parser import process_sber_pdf
@@ -167,7 +169,7 @@ class Connector:
         form_data = {
             "comment": comment.strip(),
             "platform": platform.system(),
-            "app_version": "1.0.0",
+            "app_version": config.app_version,
         }
         files = {
             "file": ("app.log", log_bytes, "text/plain"),
@@ -241,6 +243,82 @@ class Connector:
     async def create_backup_bytes(self) -> bytes:
         """Build a backup ZIP archive asynchronously without blocking the UI loop."""
         return await asyncio.to_thread(self._build_backup_bytes_sync)
+
+    def _restore_backup_sync(self, zip_path: str) -> tuple[bool, str]:
+        """Validate a backup ZIP archive and restore main.db and images into app_data_path."""
+        src_zip = Path(zip_path)
+        if not src_zip.is_file() or not zipfile.is_zipfile(src_zip):
+            logger.warning(f"Invalid backup archive selected: '{zip_path}'.")
+            return False, localization.restore_invalid_archive
+
+        data_root = Path(config.app_data_path)
+        db_file = data_root / "main.db"
+        images_dir = data_root / "images"
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_root = Path(tmp_dir).resolve()
+            with zipfile.ZipFile(src_zip, "r") as zf:
+                members = zf.infolist()
+                has_db = False
+                for member in members:
+                    target = (tmp_root / member.filename).resolve()
+                    if not target.is_relative_to(tmp_root):
+                        logger.warning(
+                            f"Blocked unsafe path '{member.filename}' in backup archive."
+                        )
+                        return False, localization.restore_invalid_archive
+                    if member.filename == "main.db" and not member.is_dir():
+                        has_db = True
+
+                if not has_db:
+                    logger.warning(
+                        f"Backup archive '{zip_path}' does not contain main.db."
+                    )
+                    return False, localization.restore_invalid_archive
+
+                zf.extractall(tmp_root)
+
+            extracted_db = tmp_root / "main.db"
+            try:
+                with closing(sqlite3.connect(str(extracted_db))) as check_conn:
+                    res = check_conn.execute("PRAGMA quick_check").fetchone()
+                    if not res or res[0] != "ok":
+                        logger.warning(
+                            f"SQLite integrity check failed for extracted backup '{zip_path}': {res}."
+                        )
+                        return False, localization.restore_invalid_archive
+            except sqlite3.Error:
+                logger.warning(
+                    f"Extracted main.db from '{zip_path}' is not a valid SQLite database."
+                )
+                return False, localization.restore_invalid_archive
+
+            engine.dispose()
+            for suffix in ("-wal", "-shm", "-journal"):
+                wal_path = Path(f"{db_file}{suffix}")
+                if wal_path.exists():
+                    wal_path.unlink(missing_ok=True)
+
+            data_root.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(extracted_db, db_file)
+
+            extracted_images = tmp_root / "images"
+            if images_dir.exists():
+                shutil.rmtree(images_dir, ignore_errors=True)
+            if extracted_images.is_dir():
+                shutil.copytree(extracted_images, images_dir)
+
+        init_db()
+        logger.info(f"Backup restored successfully from '{zip_path}'.")
+        return True, ""
+
+    async def restore_backup(self, zip_path: str) -> tuple[bool, str]:
+        """Restore database and images from a ZIP backup without blocking the UI loop."""
+        try:
+            return await asyncio.to_thread(self._restore_backup_sync, zip_path)
+        except Exception:
+            logger.exception(f"Failed to restore backup from '{zip_path}'.")
+            return False, localization.restore_failed
 
     def _clear_all_data_sync(self) -> None:
         """Delete all database records and remove stored images from disk."""

@@ -405,12 +405,8 @@ class Builder:
         delete_confirm_text: str | None = None,
     ) -> Callable[[int], None]:
         """Attach a fullscreen modal image gallery to the page overlay and return an opener callback."""
-        resolved_delete_title = (
-            delete_confirm_title or localization.delete_image_title
-        )
-        resolved_delete_text = (
-            delete_confirm_text or localization.delete_image_confirm
-        )
+        resolved_delete_title = delete_confirm_title or localization.delete_image_title
+        resolved_delete_text = delete_confirm_text or localization.delete_image_confirm
         current_index = [0]
 
         def get_src(item: str | Image) -> str:
@@ -850,9 +846,7 @@ class Builder:
         """Build a concise label describing the rental, car, or tenant linked to a payment."""
         if payment.rental:
             car_label = payment.rental.car.name if payment.rental.car else "—"
-            tenant_label = (
-                payment.rental.tenant.name if payment.rental.tenant else "—"
-            )
+            tenant_label = payment.rental.tenant.name if payment.rental.tenant else "—"
             return f"{localization.rental} #{payment.rental.id} • {car_label} — {tenant_label}"
         if payment.car:
             return f"{localization.car}: {payment.car.name}"

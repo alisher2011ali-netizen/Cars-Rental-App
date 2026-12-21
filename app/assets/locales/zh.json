@@ -284,5 +284,16 @@
   "clear_all_data_dialog_title": "清除所有数据？",
   "clear_all_data_warning": "所有车辆、司机、租赁、付款记录和已保存的图片将被永久删除。",
   "all_data_cleared": "所有数据已清除。",
-  "clear_data_failed": "清除数据失败。"
+  "clear_data_failed": "清除数据失败。",
+  "status_upcoming": "即将开始",
+  "status_active": "进行中",
+  "status_finished": "已结束",
+  "restore_title": "恢复数据",
+  "restore_subtitle": "从备份压缩包恢复数据库 (main.db) 和图片",
+  "restore_backup_btn": "恢复备份",
+  "restore_confirm_title": "从备份恢复？",
+  "restore_confirm_message": "当前数据和图片将被所选备份的内容替换。是否继续？",
+  "restore_success": "数据恢复成功！",
+  "restore_failed": "无法从备份恢复数据。",
+  "restore_invalid_archive": "所选文件不是有效的备份压缩包。"
 }
