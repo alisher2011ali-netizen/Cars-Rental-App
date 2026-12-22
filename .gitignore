@@ -8,6 +8,7 @@ images/
 .idea
 Plan.txt
 *.zip
+demo/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
