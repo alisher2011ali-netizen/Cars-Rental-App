@@ -682,9 +682,9 @@ class Builder:
 
     def build_snack_bar(self, text: str) -> ft.SnackBar:
         return ft.SnackBar(
-            content=ft.Text(text),
-            action=ft.SnackBarAction(label="OK"),
-            duration=ft.Duration(seconds=5),
+            content=ft.Text(text, color=ft.Colors.ON_SURFACE_VARIANT),
+            duration=ft.Duration(seconds=2),
+            bgcolor=ft.Colors.SURFACE_CONTAINER,
             open=True,
         )
 
@@ -1140,26 +1140,95 @@ class Builder:
             on_click=on_click,
         )
 
+    @staticmethod
+    def build_editable_notes_card(
+        initial_notes: str | None,
+        on_save: Callable[[str | None], bool],
+    ) -> tuple[ft.Container, Callable[[], None]]:
+        """Build an always-editable notes card with auto-save on blur and check button."""
+        saved_notes = (initial_notes or "").strip()
+
+        def persist_notes() -> None:
+            nonlocal saved_notes
+            new_notes = (notes_field.value or "").strip()
+            if new_notes == saved_notes:
+                return
+            if on_save(new_notes or None):
+                saved_notes = new_notes
+                save_notes_btn.visible = False
+                save_notes_btn.update()
+
+        def on_notes_change(e: ft.ControlEvent) -> None:
+            has_changes = (notes_field.value or "").strip() != saved_notes
+            if save_notes_btn.visible != has_changes:
+                save_notes_btn.visible = has_changes
+                save_notes_btn.update()
+
+        save_notes_btn = ft.IconButton(
+            icon=ft.Icons.CHECK,
+            icon_size=18,
+            icon_color=ft.Colors.PRIMARY,
+            tooltip=localization.save,
+            visible=False,
+            width=28,
+            height=28,
+            style=ft.ButtonStyle(padding=0),
+            on_click=lambda _: persist_notes(),
+        )
+        notes_field = ft.TextField(
+            value=saved_notes,
+            hint_text=localization.no_notes,
+            multiline=True,
+            min_lines=2,
+            max_lines=6,
+            max_length=500,
+            border=ft.NoInputBorder(),
+            on_change=on_notes_change,
+            on_blur=lambda _: persist_notes(),
+        )
+        notes_card = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+            border_radius=12,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            content=ft.Column(
+                spacing=4,
+                controls=[
+                    ft.Row(
+                        height=28,
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Text(
+                                localization.notes,
+                                size=12,
+                                color=ft.Colors.GREY_500,
+                            ),
+                            save_notes_btn,
+                        ],
+                    ),
+                    notes_field,
+                ],
+            ),
+        )
+        return notes_card, persist_notes
+
     def create_rental_card(self, rental: Rental) -> ft.Container:
-        """Render a rental card."""
+        """Render a clean, adaptive rental card."""
         status = rental.status.value
         match status:
             case "active":
                 status_text = localization.active
                 status_color = ft.Colors.GREEN_500
-                badge_bg = ft.Colors.GREEN_50
             case "completed":
                 status_text = localization.completed
-                status_color = ft.Colors.BLACK_87
-                badge_bg = ft.Colors.GREY_100
+                status_color = ft.Colors.BLUE_GREY_400
             case "cancelled":
                 status_text = localization.cancelled
                 status_color = ft.Colors.RED_500
-                badge_bg = ft.Colors.RED_50
             case _:
                 status_text = localization.other
                 status_color = ft.Colors.GREY_500
-                badge_bg = ft.Colors.GREY_100
 
         start_str = (
             rental.start_date.strftime("%d.%m.%Y")
@@ -1172,160 +1241,160 @@ class Builder:
             else (str(rental.end_date) if rental.end_date else "—")
         )
         car_name = rental.car.name if rental.car else "—"
-        car_plate = rental.car.plate_number if rental.car else ""
+        car_plate = (rental.car.plate_number or "—") if rental.car else "—"
         tenant_name = rental.tenant.name if rental.tenant else "—"
         tenant_phone = rental.tenant.phone_number if rental.tenant else "—"
+        total_str = (
+            f"{rental.total_cost:.2f}".rstrip("0").rstrip(".") or "0"
+            if rental.total_cost is not None
+            else "0"
+        )
+
+        status_badge = ft.Container(
+            content=ft.Text(
+                status_text,
+                size=12,
+                weight=ft.FontWeight.W_600,
+                color=status_color,
+            ),
+            bgcolor=ft.Colors.with_opacity(0.15, status_color),
+            padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+            border_radius=8,
+        )
 
         return ft.Container(
             on_click=lambda _, r_id=rental.id: self.page.navigate(f"/rentals/{r_id}"),
+            padding=14,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border_radius=12,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
             content=ft.Column(
-                [
-                    # Status badge
-                    ft.Container(
-                        content=ft.Text(
-                            f"{localization.status}: {status_text}",
-                            size=12,
-                            weight=ft.FontWeight.BOLD,
-                            color=status_color,
-                        ),
-                        bgcolor=badge_bg,
-                        padding=ft.Padding(4, 6),
-                        border_radius=6,
-                    ),
-                    ft.Divider(color=ft.Colors.OUTLINE_VARIANT, height=1),
-                    # Vehicle
+                spacing=10,
+                controls=[
+                    # Шапка: номер аренды + статус-бейдж
                     ft.Row(
-                        [
-                            ft.Icon(
-                                ft.Icons.DIRECTIONS_CAR,
-                                size=22,
-                                color=ft.Colors.ON_SURFACE_VARIANT,
-                            ),
-                            ft.Column(
-                                [
-                                    ft.Text(
-                                        car_name,
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Row(
+                                spacing=6,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Icon(
+                                        ft.Icons.KEY,
                                         size=16,
+                                        color=ft.Colors.PRIMARY,
+                                    ),
+                                    ft.Text(
+                                        f"{localization.rental} #{rental.id}",
+                                        size=14,
                                         weight=ft.FontWeight.BOLD,
                                         color=ft.Colors.ON_SURFACE,
                                     ),
+                                ],
+                            ),
+                            status_badge,
+                        ],
+                    ),
+                    ft.Divider(color=ft.Colors.OUTLINE_VARIANT, height=1),
+                    # Автомобиль и водитель
+                    ft.Row(
+                        spacing=10,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.DIRECTIONS_CAR,
+                                size=20,
+                                color=ft.Colors.PRIMARY,
+                            ),
+                            ft.Column(
+                                spacing=2,
+                                expand=True,
+                                controls=[
                                     ft.Text(
-                                        f"{localization.plate_number} {car_plate}",
-                                        size=13,
+                                        car_name,
+                                        size=15,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=ft.Colors.ON_SURFACE,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
+                                    ft.Text(
+                                        f"{localization.plate_number}: {car_plate}",
+                                        size=12,
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
                                 ],
-                                spacing=2,
-                                expand=True,
                             ),
                         ],
-                        alignment=ft.MainAxisAlignment.START,
-                        spacing=8,
                     ),
-                    # Tenant
                     ft.Row(
-                        [
+                        spacing=10,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
                             ft.Icon(
                                 ft.Icons.PERSON,
-                                size=22,
+                                size=20,
                                 color=ft.Colors.ON_SURFACE_VARIANT,
                             ),
                             ft.Column(
-                                [
+                                spacing=2,
+                                expand=True,
+                                controls=[
                                     ft.Text(
                                         tenant_name,
-                                        size=16,
-                                        weight=ft.FontWeight.BOLD,
+                                        size=14,
+                                        weight=ft.FontWeight.W_600,
                                         color=ft.Colors.ON_SURFACE,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
                                     ),
                                     ft.Text(
                                         tenant_phone,
-                                        size=13,
-                                        color=ft.Colors.ON_SURFACE_VARIANT,
-                                    ),
-                                ],
-                                spacing=2,
-                                expand=True,
-                            ),
-                        ],
-                        alignment=ft.MainAxisAlignment.START,
-                        spacing=8,
-                    ),
-                    # Dates
-                    ft.Row(
-                        [
-                            ft.Column(
-                                [
-                                    ft.Text(
-                                        f"{localization.start}:",
                                         size=12,
                                         color=ft.Colors.ON_SURFACE_VARIANT,
                                     ),
-                                    ft.Text(
-                                        start_str,
-                                        size=14,
-                                        weight=ft.FontWeight.BOLD,
-                                        color=ft.Colors.ON_SURFACE,
-                                    ),
                                 ],
-                                spacing=1,
-                                expand=True,
-                            ),
-                            ft.Icon(
-                                ft.Icons.ARROW_FORWARD,
-                                size=18,
-                                color=ft.Colors.ON_SURFACE_VARIANT,
-                            ),
-                            ft.Column(
-                                [
-                                    ft.Text(
-                                        f"{localization.end}:",
-                                        size=12,
-                                        color=ft.Colors.ON_SURFACE_VARIANT,
-                                    ),
-                                    ft.Text(
-                                        end_str,
-                                        size=14,
-                                        weight=ft.FontWeight.BOLD,
-                                        color=ft.Colors.ON_SURFACE,
-                                    ),
-                                ],
-                                spacing=1,
-                                expand=True,
                             ),
                         ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        spacing=6,
                     ),
-                    # Total income
-                    ft.Row(
-                        [
-                            ft.Icon(
-                                ft.Icons.ATTACH_MONEY,
-                                size=20,
-                                color=ft.Colors.GREEN_500,
-                            ),
-                            ft.Text(
-                                f"{localization.income_in_total}: {format(rental.total_cost, '.2f')} {localization.currency}",
-                                size=14,
-                                weight=ft.FontWeight.BOLD,
-                                color=ft.Colors.ON_SURFACE,
-                            ),
-                        ],
-                        alignment=ft.MainAxisAlignment.START,
-                        spacing=8,
+                    # Низ: даты аренды + итоговая сумма
+                    ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+                        border_radius=8,
+                        bgcolor=ft.Colors.SURFACE_CONTAINER,
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            wrap=True,
+                            spacing=8,
+                            controls=[
+                                ft.Row(
+                                    spacing=6,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    controls=[
+                                        ft.Icon(
+                                            ft.Icons.CALENDAR_TODAY,
+                                            size=14,
+                                            color=ft.Colors.ON_SURFACE_VARIANT,
+                                        ),
+                                        ft.Text(
+                                            f"{start_str} — {end_str}",
+                                            size=13,
+                                            weight=ft.FontWeight.W_500,
+                                            color=ft.Colors.ON_SURFACE,
+                                        ),
+                                    ],
+                                ),
+                                ft.Text(
+                                    f"{total_str} {localization.currency}",
+                                    size=15,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=ft.Colors.GREEN_600,
+                                ),
+                            ],
+                        ),
                     ),
                 ],
-                spacing=0,
-            ),
-            padding=14,
-            bgcolor=ft.Colors.SURFACE_CONTAINER,
-            border_radius=14,
-            shadow=ft.BoxShadow(
-                spread_radius=0,
-                blur_radius=12,
-                color=ft.Colors.SHADOW,
-                offset=ft.Offset(0, 6),
-                blur_style=ft.BlurStyle.NORMAL,
             ),
         )

@@ -1429,8 +1429,26 @@ class RentalBuilder(Builder):
             )
         )
 
-        notes_block = (
-            ft.Text(rental.notes, italic=True) if rental.notes else ft.Container()
+        def save_rental_notes(new_notes: str | None) -> bool:
+            try:
+                with session_factory() as db:
+                    db_rental = db.get(Rental, rental_id)
+                    if db_rental is None:
+                        logger.warning(
+                            f"Rental ID={rental_id} not found while saving notes."
+                        )
+                        return False
+                    db_rental.notes = new_notes
+                    db.commit()
+                rental.notes = new_notes
+                logger.info(f"Updated notes for rental ID={rental_id}.")
+                return True
+            except Exception:
+                logger.exception(f"Failed to save notes for rental ID={rental_id}.")
+                return False
+
+        notes_block, persist_notes = self.build_editable_notes_card(
+            rental.notes, save_rental_notes
         )
 
         confirm_word = localization.confirm_word
@@ -1536,6 +1554,10 @@ class RentalBuilder(Builder):
             spacing=15,
         )
 
+        async def handle_back(e: ft.ControlEvent) -> None:
+            persist_notes()
+            await self.go_back(e)
+
         return ft.View(
             route=f"/rentals/{rental_id}",
             navigation_bar=self.get_nav_bar(0),
@@ -1543,7 +1565,7 @@ class RentalBuilder(Builder):
             controls=[
                 ft.AppBar(
                     title=ft.Text(f"{localization.rental} #{rental_id}"),
-                    leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
+                    leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=handle_back),
                 ),
                 ft.Container(content=content, padding=20),
             ],

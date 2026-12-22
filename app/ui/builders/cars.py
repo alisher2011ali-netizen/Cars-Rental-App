@@ -223,18 +223,98 @@ class CarBuilder(Builder):
         )
 
     def build_add_car_view(self) -> ft.View:
-        """Build the vehicle adding view."""
-        selected_images_paths = []
+        """Build the vehicle adding view with photo and document previews."""
+        selected_images_paths: list[str] = []
+        selected_doc_paths: list[str] = []
 
         file_picker = ft.FilePicker()
+        docs_picker = ft.FilePicker()
+
+        photos_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=8)
+        docs_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=8)
+
+        def render_selected_media(
+            paths: list[str],
+            row: ft.Row,
+            opener: Callable[[int], None],
+            tooltip_text: str | None = None,
+        ) -> None:
+            row.controls.clear()
+            for idx, path in enumerate(paths):
+                row.controls.append(
+                    ft.GestureDetector(
+                        content=ft.Image(
+                            src=path,
+                            width=180,
+                            height=135,
+                            fit=ft.BoxFit.COVER,
+                            border_radius=8,
+                            tooltip=tooltip_text,
+                        ),
+                        on_tap=lambda _, i=idx: opener(i),
+                    )
+                )
+
+        def delete_selected_photo(index: int) -> None:
+            if 0 <= index < len(selected_images_paths):
+                selected_images_paths.pop(index)
+                render_selected_media(
+                    selected_images_paths, photos_row, open_photos_gallery
+                )
+                photos_row.update()
+
+        def delete_selected_doc(index: int) -> None:
+            if 0 <= index < len(selected_doc_paths):
+                selected_doc_paths.pop(index)
+                render_selected_media(
+                    selected_doc_paths,
+                    docs_row,
+                    open_docs_gallery,
+                    localization.remove_document,
+                )
+                docs_row.update()
+
+        open_photos_gallery = self.build_image_gallery(
+            selected_images_paths,
+            on_delete=delete_selected_photo,
+        )
+        open_docs_gallery = self.build_image_gallery(
+            selected_doc_paths,
+            on_delete=delete_selected_doc,
+            delete_confirm_title=localization.delete_document_title,
+            delete_confirm_text=localization.delete_document_confirm,
+        )
 
         async def pick_image_click(e: ft.ControlEvent) -> None:
             files = await file_picker.pick_files(
                 allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
             )
+            if not files:
+                return
             for file in files:
-                if file.path not in selected_images_paths:
+                if file.path and file.path not in selected_images_paths:
                     selected_images_paths.append(file.path)
+            render_selected_media(
+                selected_images_paths, photos_row, open_photos_gallery
+            )
+            photos_row.update()
+
+        async def pick_docs_click(e: ft.ControlEvent) -> None:
+            files = await docs_picker.pick_files(
+                allow_multiple=True, file_type=ft.FilePickerFileType.IMAGE
+            )
+            if not files:
+                return
+            for file in files:
+                if file.path and file.path not in selected_doc_paths:
+                    selected_doc_paths.append(file.path)
+            render_selected_media(
+                selected_doc_paths,
+                docs_row,
+                open_docs_gallery,
+                localization.remove_document,
+            )
+            docs_row.update()
 
         async def save_car(e: ft.ControlEvent | None = None) -> None:
             """Persist the entered vehicle attributes and copy associated photos to storage."""
@@ -289,6 +369,13 @@ class CarBuilder(Builder):
                         img_type="car_photo",
                     )
 
+                for doc_path in selected_doc_paths:
+                    await self.connector.save_image(
+                        image_path=doc_path,
+                        object_id=new_car.id,
+                        img_type="car_doc",
+                    )
+
                 self.get_complete_snack_bar()
                 await self.page.push_route("/cars")
             except Exception:
@@ -317,10 +404,17 @@ class CarBuilder(Builder):
                     name_input,
                     year_input,
                     num_input_row,
+                    self.wrap_horizontal_scroll(photos_row),
                     ft.TextButton(
                         localization.upload_images,
                         icon=ft.Icons.UPLOAD_FILE,
                         on_click=pick_image_click,
+                    ),
+                    self.wrap_horizontal_scroll(docs_row),
+                    ft.Button(
+                        localization.upload_documents,
+                        icon=ft.Icons.UPLOAD_FILE,
+                        on_click=pick_docs_click,
                     ),
                     ft.Button(
                         localization.save,
@@ -338,6 +432,7 @@ class CarBuilder(Builder):
         return ft.View(
             route="/add_car",
             navigation_bar=self.get_nav_bar(1),
+            scroll=ft.ScrollMode.AUTO,
             controls=[input],
         )
 
