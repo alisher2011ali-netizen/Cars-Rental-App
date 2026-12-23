@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 import flet as ft
+from core.config import resolve_image_path
 from core.models import (
     Car,
     CarStatus,
@@ -142,7 +143,9 @@ class CarBuilder(Builder):
             cars_grid.controls.clear()
             for car in filtered:
                 cars_grid.controls.append(
-                    self.create_car_card(car, [img.path for img in car.images])
+                    self.create_car_card(
+                        car, [resolve_image_path(img.path) for img in car.images]
+                    )
                 )
             has_items = bool(filtered)
             cars_grid.visible = has_items
@@ -476,7 +479,7 @@ class CarBuilder(Builder):
                     images_row.controls.append(
                         ft.GestureDetector(
                             content=ft.Image(
-                                src=img.path,
+                                src=resolve_image_path(img.path),
                                 width=266,
                                 height=200,
                                 fit=ft.BoxFit.COVER,
@@ -712,7 +715,7 @@ class CarBuilder(Builder):
 
                     for path in image_paths:
                         if path:
-                            Path(path).unlink(missing_ok=True)
+                            Path(resolve_image_path(path)).unlink(missing_ok=True)
 
                     self.page.update()
                     await self.page.push_route("/cars")

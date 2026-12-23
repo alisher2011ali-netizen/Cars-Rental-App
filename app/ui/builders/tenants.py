@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import flet as ft
+from core.config import resolve_image_path
 from core.models import (
     Image,
     ImageType,
@@ -586,7 +587,7 @@ class TenantBuilder(Builder):
 
                     for path in image_paths:
                         if path:
-                            Path(path).unlink(missing_ok=True)
+                            Path(resolve_image_path(path)).unlink(missing_ok=True)
 
                     self.page.update()
                     await self.page.push_route("/tenants")
@@ -737,7 +738,10 @@ class TenantBuilder(Builder):
         """Строит визуальную карточку информации о водителе."""
         if tenant.avatar:
             avatar_control = ft.Container(
-                ft.CircleAvatar(foreground_image_src=tenant.avatar.path, radius=55),
+                ft.CircleAvatar(
+                    foreground_image_src=resolve_image_path(tenant.avatar.path),
+                    radius=55,
+                ),
                 alignment=ft.Alignment.CENTER,
                 margin=ft.Margin.only(top=10, bottom=15),
             )
@@ -891,7 +895,9 @@ class TenantBuilder(Builder):
 
         avatar_preview = ft.CircleAvatar(
             radius=45,
-            foreground_image_src=tenant.avatar.path if tenant.avatar else None,
+            foreground_image_src=resolve_image_path(tenant.avatar.path)
+            if tenant.avatar
+            else None,
             content=None if tenant.avatar else ft.Icon(ft.Icons.ADD_A_PHOTO),
         )
 
@@ -1001,7 +1007,7 @@ class TenantBuilder(Builder):
 
                 if avatar_path:
                     for old_path in old_avatar_paths:
-                        Path(old_path).unlink(missing_ok=True)
+                        Path(resolve_image_path(old_path)).unlink(missing_ok=True)
                     await self.connector.save_image(
                         image_path=avatar_path,
                         object_id=tenant.id,

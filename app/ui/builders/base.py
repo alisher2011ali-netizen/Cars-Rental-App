@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 import flet as ft
+from core.config import resolve_image_path
 from core.models import (
     Car,
     Image,
@@ -388,7 +389,7 @@ class Builder:
                         f"Image record ID={image.id} not found in DB during deletion."
                     )
             if image.path:
-                Path(image.path).unlink(missing_ok=True)
+                Path(resolve_image_path(image.path)).unlink(missing_ok=True)
             logger.info(
                 f"Deleted stored image ID={image.id} (type={image.type}, path={image.path})."
             )
@@ -410,7 +411,7 @@ class Builder:
         current_index = [0]
 
         def get_src(item: str | Image) -> str:
-            return item if isinstance(item, str) else item.path
+            return resolve_image_path(item if isinstance(item, str) else item.path)
 
         gallery_img = ft.Image(
             src=get_src(images[0]) if images else "",
@@ -577,7 +578,7 @@ class Builder:
                         ft.GestureDetector(
                             content=ft.Container(
                                 content=ft.Image(
-                                    src=doc.path,
+                                    src=resolve_image_path(doc.path),
                                     width=110,
                                     height=110,
                                     fit=ft.BoxFit.COVER,
@@ -781,7 +782,7 @@ class Builder:
             )
         else:
             avatar = ft.CircleAvatar(
-                foreground_image_src=tenant.avatar.path,
+                foreground_image_src=resolve_image_path(tenant.avatar.path),
                 radius=28,
             )
 

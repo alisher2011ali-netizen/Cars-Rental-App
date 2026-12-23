@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 import httpx
-from core.config import config
+from core.config import config, normalize_image_path
 from core.models import (
     Car,
     Image,
@@ -71,6 +71,7 @@ class Connector:
 
             unique = uuid.uuid4().hex[:8]
             file_name = f"{object_id}_{unique}.jpg"
+            rel_path = (Path("images") / subdir / file_name).as_posix()
             dst_path = str(Path(config.app_data_path) / "images" / subdir / file_name)
 
             await asyncio.to_thread(self._process_and_save, image_path, dst_path)
@@ -78,7 +79,7 @@ class Connector:
                 new_image = Image(
                     type=img_type,
                     object_id=object_id,
-                    path=dst_path,
+                    path=rel_path,
                 )
                 db.add(new_image)
                 db.commit()
@@ -199,6 +200,25 @@ class Connector:
             logger.exception(f"Failed to send diagnostic report to '{target_url}'.")
             return False, localization.server_connection_failed
 
+    @staticmethod
+    def _normalize_db_image_paths(conn: sqlite3.Connection) -> int:
+        """Rewrite legacy absolute image paths in the SQLite images table to relative POSIX paths."""
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'"
+        ).fetchone()
+        if not has_table:
+            return 0
+        rows = conn.execute("SELECT id, path FROM images").fetchall()
+        updates = [
+            (normalize_image_path(path), img_id)
+            for img_id, path in rows
+            if path and normalize_image_path(path) != path
+        ]
+        if updates:
+            conn.executemany("UPDATE images SET path = ? WHERE id = ?", updates)
+            conn.commit()
+        return len(updates)
+
     def _build_backup_bytes_sync(self) -> bytes:
         """Create a ZIP archive bytes buffer containing a consistent SQLite snapshot and images."""
         data_root = Path(config.app_data_path)
@@ -218,6 +238,7 @@ class Connector:
                         closing(sqlite3.connect(str(snapshot_db))) as dst_conn,
                     ):
                         src_conn.backup(dst_conn)
+                        self._normalize_db_image_paths(dst_conn)
                     zf.write(snapshot_db, arcname="main.db")
                     file_count += 1
                 else:
@@ -301,6 +322,12 @@ class Connector:
 
             data_root.mkdir(parents=True, exist_ok=True)
             shutil.copy2(extracted_db, db_file)
+            with closing(sqlite3.connect(str(db_file))) as restored_conn:
+                normalized_count = self._normalize_db_image_paths(restored_conn)
+            if normalized_count:
+                logger.info(
+                    f"Normalized {normalized_count} legacy image path(s) in restored database."
+                )
 
             extracted_images = tmp_root / "images"
             if images_dir.exists():
