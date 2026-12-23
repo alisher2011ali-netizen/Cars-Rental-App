@@ -537,7 +537,7 @@ class CarBuilder(Builder):
 
                 logger.info(f"Added {len(files)} photo(s) to car ID={car.id}.")
                 persist_notes()
-                new_view = self.build_car_details_view(car.id)
+                new_view = self.apply_safe_area(self.build_car_details_view(car.id))
                 if self.page.views:
                     self.page.views[-1] = new_view
                 else:

@@ -23,7 +23,7 @@ class SettingsBuilder(Builder):
         """
 
         def rebuild_view() -> None:
-            new_view = self.build_settings_view()
+            new_view = self.apply_safe_area(self.build_settings_view())
             if self.page.views:
                 self.page.views[-1] = new_view
             else:

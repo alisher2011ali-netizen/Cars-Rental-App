@@ -26,7 +26,7 @@ class WelcomeBuilder(Builder):
 
                 # Rebuild the current view immediately so the newly loaded translation strings take effect across all labels
                 self.page.views.clear()
-                self.page.views.append(self.build_welcome_view())
+                self.page.views.append(self.apply_safe_area(self.build_welcome_view()))
             except Exception:
                 logger.exception("Failed to change language on welcome screen.")
 

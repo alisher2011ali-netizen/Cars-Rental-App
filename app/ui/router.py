@@ -52,6 +52,7 @@ class UIRouter:
             logger.exception("An error occurred while initializing.")
 
             view = self._build_error_view(str(ex), "/")
+        view = Builder.apply_safe_area(view)
         self.page.views.clear()
         self.page.views.append(view)
         self.page.update()
@@ -131,6 +132,7 @@ class UIRouter:
             view.route = e.route
             if view.data != "custom_scroll":
                 view.scroll = ft.ScrollMode.AUTO
+            view = Builder.apply_safe_area(view)
 
             if is_root_route:
                 self.page.views.clear()

@@ -46,6 +46,40 @@ class Builder:
             ),
         )
 
+    @staticmethod
+    def apply_safe_area(view: ft.View) -> ft.View:
+        """Wrap view contents in top/bottom SafeArea to avoid system UI intrusions."""
+        controls = list(view.controls or [])
+        if len(controls) == 1 and isinstance(controls[0], ft.SafeArea):
+            return view
+
+        scroll_mode = view.scroll
+        if scroll_mode is None and view.data != "custom_scroll":
+            scroll_mode = ft.ScrollMode.AUTO
+
+        if len(controls) == 1 and scroll_mode is None:
+            inner: ft.Control = controls[0]
+        else:
+            inner = ft.Column(
+                controls=controls,
+                scroll=scroll_mode,
+                expand=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            )
+            view.scroll = None
+
+        view.controls = [
+            ft.SafeArea(
+                content=inner,
+                avoid_intrusions_left=False,
+                avoid_intrusions_top=True,
+                avoid_intrusions_right=False,
+                avoid_intrusions_bottom=True,
+                expand=True,
+            )
+        ]
+        return view
+
     red_border = ft.OutlineInputBorder(side=ft.BorderSide(color=ft.Colors.RED))
     black_border = ft.OutlineInputBorder(side=ft.BorderSide(color=ft.Colors.BLACK))
 
