@@ -42,9 +42,8 @@ class TenantBuilder(Builder):
             elif status_filter == "debt":
                 if t.is_archived or (t.debt_sum or 0) <= 0:
                     continue
-            elif status_filter == "archived":
-                if not t.is_archived:
-                    continue
+            elif status_filter == "archived" and not t.is_archived:
+                continue
 
             if q:
                 blob = f"{t.name} {t.phone_number}".lower()
@@ -64,22 +63,11 @@ class TenantBuilder(Builder):
             tenants_list = list(db.scalars(stmt).all())
 
         fab = self.build_fab("/add_tenant", localization.add_tenant)
-        title = ft.AppBar(
-            leading=ft.Icon(
-                icon=ft.Icons.PERSON,
-                size=40,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-            ),
-            title=ft.Text(
-                localization.tenants,
-                size=30,
-                weight=ft.FontWeight.BOLD,
-            ),
-        )
+        is_mobile = (self.page.width or 1024) < 768
 
         if not tenants_list:
             return self.build_not_data_view(
-                title=title,
+                title=None,
                 icon=ft.Icon(
                     ft.Icons.PERSON,
                     size=60,
@@ -161,11 +149,33 @@ class TenantBuilder(Builder):
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_status_change,
             segments=[
-                ft.Segment(value="active", label=ft.Text(localization.active_plural)),
-                ft.Segment(value="debt", label=ft.Text(localization.with_debt)),
-                ft.Segment(value="archived", label=ft.Text(localization.archive)),
+                ft.Segment(
+                    value="active",
+                    label=ft.Text(
+                        localization.active_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
+                ft.Segment(
+                    value="debt",
+                    label=ft.Text(
+                        localization.with_debt,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
+                ft.Segment(
+                    value="archived",
+                    label=ft.Text(
+                        localization.archive,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
             ],
         )
 
@@ -173,15 +183,19 @@ class TenantBuilder(Builder):
 
         return ft.View(
             route="/tenants",
-            appbar=title,
+            padding=0 if is_mobile else 10,
             navigation_bar=self.get_nav_bar(2),
             data="custom_scroll",
             controls=[
                 ft.Container(
                     expand=True,
-                    padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                    padding=ft.Padding.symmetric(
+                        horizontal=4 if is_mobile else 12,
+                        vertical=6 if is_mobile else 8,
+                    ),
                     content=ft.Column(
-                        spacing=10,
+                        spacing=6 if is_mobile else 10,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                         expand=True,
                         controls=[
                             search_field,
@@ -453,6 +467,7 @@ class TenantBuilder(Builder):
         def open_tenant_remove_dialog(e: ft.ControlEvent) -> None:
             """Проверяет историю аренд водителя и открывает удаление, архивацию либо разархивацию."""
             if is_tenant_archived:
+
                 def close_unarchive_dialog(ev: ft.ControlEvent) -> None:
                     unarchive_dialog.open = False
                     self.page.update()
@@ -473,9 +488,7 @@ class TenantBuilder(Builder):
                         self.page.update()
                         await self.page.push_route("/tenants")
                     except Exception:
-                        logger.exception(
-                            f"Failed to unarchive tenant ID={tenant.id}."
-                        )
+                        logger.exception(f"Failed to unarchive tenant ID={tenant.id}.")
 
                 unarchive_dialog = ft.AlertDialog(
                     title=ft.Text(localization.unarchive_tenant_title),
@@ -592,9 +605,7 @@ class TenantBuilder(Builder):
                     self.page.update()
                     await self.page.push_route("/tenants")
                 except Exception:
-                    logger.exception(
-                        f"Failed to remove/archive tenant ID={tenant.id}."
-                    )
+                    logger.exception(f"Failed to remove/archive tenant ID={tenant.id}.")
 
             if is_permanent_delete:
                 dialog_title = localization.delete_tenant_title
@@ -681,7 +692,7 @@ class TenantBuilder(Builder):
                 switch_to_view_mode(None)
 
         edit_button = ft.Button(
-            ft.Text(localization.edit), icon=ft.Icons.EDIT, on_click=toggle_edit_mode
+            icon=ft.Icons.EDIT, on_click=toggle_edit_mode, tooltip=localization.edit
         )
 
         return ft.View(

@@ -340,6 +340,7 @@ class FinanceBuilder(Builder):
         matched_cache: list[Payment] = []
 
         now = datetime.now()
+        is_mobile = (self.page.width or 1024) < 768
         calc_state: dict[str, object] = {
             "mode": "all",  # all | car | tenant
             "car_id": None,
@@ -465,11 +466,33 @@ class FinanceBuilder(Builder):
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_mode_change,
             segments=[
-                ft.Segment(value="all", label=ft.Text(localization.all_items)),
-                ft.Segment(value="car", label=ft.Text(localization.target_car)),
-                ft.Segment(value="tenant", label=ft.Text(localization.target_driver)),
+                ft.Segment(
+                    value="all",
+                    label=ft.Text(
+                        localization.all_items,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
+                ft.Segment(
+                    value="car",
+                    label=ft.Text(
+                        localization.target_car,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
+                ft.Segment(
+                    value="tenant",
+                    label=ft.Text(
+                        localization.target_driver,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
             ],
         )
 
@@ -536,18 +559,41 @@ class FinanceBuilder(Builder):
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_period_change,
             segments=[
                 ft.Segment(
-                    value="this_month", label=ft.Text(localization.period_this_month)
+                    value="this_month",
+                    label=ft.Text(
+                        localization.period_this_month,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
                 ),
-                ft.Segment(value="custom", label=ft.Text(localization.period_custom)),
-                ft.Segment(value="all", label=ft.Text(localization.period_all_time)),
+                ft.Segment(
+                    value="custom",
+                    label=ft.Text(
+                        localization.period_custom,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
+                ft.Segment(
+                    value="all",
+                    label=ft.Text(
+                        localization.period_all_time,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
             ],
         )
 
-        results_col = ft.Column(spacing=14)
-        calc_ops_cards_col = ft.Column(spacing=10)
+        results_col = ft.Column(
+            spacing=10 if is_mobile else 14,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        calc_ops_cards_col = ft.Column(spacing=8 if is_mobile else 10)
 
         def on_calc_ops_page_change(new_page: int) -> None:
             calc_state["ops_page"] = new_page
@@ -835,38 +881,55 @@ class FinanceBuilder(Builder):
 
         show_prompt_card(localization.calc_initial_prompt)
 
+        calc_controls_list: list[ft.Control] = [
+            mode_toggle,
+            entity_selector,
+            period_toggle,
+            custom_dates_row,
+            ft.Row(
+                alignment=ft.MainAxisAlignment.END,
+                controls=[calculate_button],
+            ),
+        ]
+
+        filters_block: ft.Control = (
+            ft.Column(
+                spacing=8,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                controls=calc_controls_list,
+            )
+            if is_mobile
+            else ft.Container(
+                padding=14,
+                border_radius=12,
+                bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+                border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                content=ft.Column(
+                    spacing=10,
+                    controls=[
+                        ft.Text(
+                            localization.calculator_title,
+                            size=18,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                        *calc_controls_list,
+                    ],
+                ),
+            )
+        )
+
         calculator_container = ft.Container(
             expand=True,
-            padding=16,
+            padding=(
+                ft.Padding.symmetric(horizontal=4, vertical=6) if is_mobile else 16
+            ),
             content=ft.Column(
-                spacing=14,
+                spacing=10 if is_mobile else 14,
                 scroll=ft.ScrollMode.AUTO,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 expand=True,
                 controls=[
-                    ft.Container(
-                        padding=14,
-                        border_radius=12,
-                        bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
-                        border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-                        content=ft.Column(
-                            spacing=10,
-                            controls=[
-                                ft.Text(
-                                    localization.calculator_title,
-                                    size=18,
-                                    weight=ft.FontWeight.BOLD,
-                                ),
-                                mode_toggle,
-                                entity_selector,
-                                period_toggle,
-                                custom_dates_row,
-                                ft.Row(
-                                    alignment=ft.MainAxisAlignment.END,
-                                    controls=[calculate_button],
-                                ),
-                            ],
-                        ),
-                    ),
+                    filters_block,
                     results_col,
                 ],
             ),
@@ -975,18 +1038,6 @@ class FinanceBuilder(Builder):
         """Build the finances view with paginated Operations and Calculator tabs."""
         is_mobile = (self.page.width or 1024) < 768
 
-        title = ft.AppBar(
-            leading=ft.Icon(
-                icon=ft.Icons.ATTACH_MONEY,
-                size=34,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-            ),
-            title=ft.Text(
-                localization.finances,
-                size=26 if is_mobile else 30,
-                weight=ft.FontWeight.BOLD,
-            ),
-        )
         fab = (
             self.build_fab("/add_payment", localization.add_operation)
             if is_mobile
@@ -1118,9 +1169,9 @@ class FinanceBuilder(Builder):
                     "An error occurred while picking or importing PDF statement."
                 )
 
-        upload_button = ft.Button(
-            localization.upload_statement,
+        upload_button = ft.IconButton(
             icon=ft.Icons.UPLOAD_FILE,
+            tooltip=localization.upload_statement,
             on_click=pick_pdf_click,
         )
 
@@ -1148,43 +1199,61 @@ class FinanceBuilder(Builder):
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_ops_type_change,
             segments=[
-                ft.Segment(value="all", label=ft.Text(localization.all_items)),
-                ft.Segment(value="income", label=ft.Text(localization.incomes_plural)),
-                ft.Segment(value="expense", label=ft.Text(localization.expenses_plural)),
-            ],
-        )
-
-        header_row = ft.Row(
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            wrap=True,
-            spacing=8,
-            controls=[
-                ft.Text(
-                    localization.operations_history,
-                    size=18,
-                    weight=ft.FontWeight.BOLD,
+                ft.Segment(
+                    value="all",
+                    label=ft.Text(
+                        localization.all_items,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
                 ),
-                upload_button,
+                ft.Segment(
+                    value="income",
+                    label=ft.Text(
+                        localization.incomes_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
+                ft.Segment(
+                    value="expense",
+                    label=ft.Text(
+                        localization.expenses_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
             ],
         )
 
         operations_list_panel = ft.Container(
             expand=True,
             padding=(
-                ft.Padding.all(12)
+                ft.Padding.symmetric(horizontal=4, vertical=6)
                 if is_mobile
                 else ft.Padding.only(left=16, top=12, bottom=12)
             ),
             content=ft.Column(
-                spacing=10,
+                spacing=8 if is_mobile else 10,
                 expand=True,
                 controls=[
-                    header_row,
                     ft.Column(
-                        spacing=8,
-                        controls=[ops_search_field, ops_type_filter],
+                        spacing=6 if is_mobile else 8,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                        controls=[
+                            ft.Row(
+                                spacing=6,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Container(content=ops_search_field, expand=True),
+                                    upload_button,
+                                ],
+                            ),
+                            ops_type_filter,
+                        ],
                     ),
                     payments_cards_col,
                     pagination_bar,
@@ -1281,7 +1350,7 @@ class FinanceBuilder(Builder):
 
         return ft.View(
             route="/finances",
-            appbar=title,
+            padding=0 if is_mobile else 10,
             navigation_bar=self.get_nav_bar(3),
             data="custom_scroll",
             controls=[tabs],
@@ -1307,12 +1376,14 @@ class FinanceBuilder(Builder):
             else:
                 await self.page.push_route("/finances")
 
+        is_mobile = (self.page.width or 1024) < 768
         form = self.build_payment_form(
             initial_rental_id=rental_id,
             initial_type=initial_type,
             initial_car_id=car_id,
             initial_tenant_id=tenant_id,
             on_saved=on_standalone_saved,
+            show_header=not is_mobile,
         )
 
         if car_id is not None:
@@ -1326,6 +1397,7 @@ class FinanceBuilder(Builder):
 
         return ft.View(
             route=route,
+            padding=0 if is_mobile else 10,
             appbar=ft.AppBar(
                 leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
                 title=ft.Text(
@@ -1339,7 +1411,11 @@ class FinanceBuilder(Builder):
             controls=[
                 ft.Container(
                     content=form,
-                    padding=16,
+                    padding=(
+                        ft.Padding.symmetric(horizontal=4, vertical=6)
+                        if is_mobile
+                        else 16
+                    ),
                     alignment=ft.Alignment.TOP_CENTER,
                 )
             ],
@@ -1347,6 +1423,7 @@ class FinanceBuilder(Builder):
 
     def build_edit_payment_view(self, payment_id: int) -> ft.View:
         """Build the standalone payment editing/deleting view."""
+        is_mobile = (self.page.width or 1024) < 768
 
         async def on_done() -> None:
             self.page.overlay.append(self.get_complete_snack_bar())
@@ -1356,10 +1433,12 @@ class FinanceBuilder(Builder):
             payment_id=payment_id,
             on_saved=on_done,
             on_deleted=on_done,
+            show_header=not is_mobile,
         )
 
         return ft.View(
             route=f"/payments/{payment_id}",
+            padding=0 if is_mobile else 10,
             appbar=ft.AppBar(
                 leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=self.go_back),
                 title=ft.Text(
@@ -1373,7 +1452,11 @@ class FinanceBuilder(Builder):
             controls=[
                 ft.Container(
                     content=form,
-                    padding=16,
+                    padding=(
+                        ft.Padding.symmetric(horizontal=4, vertical=6)
+                        if is_mobile
+                        else 16
+                    ),
                     alignment=ft.Alignment.TOP_CENTER,
                 )
             ],
@@ -1390,6 +1473,7 @@ class FinanceBuilder(Builder):
         on_saved: Callable[[], Awaitable[None] | None] | None = None,
         on_deleted: Callable[[], Awaitable[None] | None] | None = None,
         on_cancel: Callable[[], Awaitable[None] | None] | None = None,
+        show_header: bool = True,
     ) -> ft.Container:
         """Build a reusable income/expense form supporting creation, editing, and deletion."""
         with session_factory() as db:
@@ -1595,12 +1679,14 @@ class FinanceBuilder(Builder):
             expense_section.visible = not is_income
             self.page.update()
 
+        is_mobile = (self.page.width or 1024) < 768
         type_toggle = ft.SegmentedButton(
             selected=[init_type],
             disabled=is_parsed_edit,
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_type_change,
             segments=[
                 ft.Segment(
@@ -2311,38 +2397,44 @@ class FinanceBuilder(Builder):
                 )
             )
 
+        form_controls: list[ft.Control] = []
+        if show_header:
+            form_controls.append(form_title_row)
+        form_controls.extend(
+            [
+                *parsed_banner_controls,
+                type_toggle,
+                ft.Row(
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[amount_input, date_btn],
+                ),
+                income_section,
+                expense_section,
+                notes_input,
+                error_container,
+                ft.Row(
+                    alignment=(
+                        ft.MainAxisAlignment.SPACE_BETWEEN
+                        if is_edit
+                        else ft.MainAxisAlignment.END
+                    ),
+                    controls=(
+                        [delete_button, save_button]
+                        if is_edit
+                        else [save_button]
+                    ),
+                ),
+            ]
+        )
+
         return ft.Container(
-            padding=16,
-            border_radius=14,
+            padding=10 if is_mobile else 16,
+            border_radius=10 if is_mobile else 14,
             bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
             border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
             content=ft.Column(
-                spacing=12,
-                controls=[
-                    form_title_row,
-                    *parsed_banner_controls,
-                    type_toggle,
-                    ft.Row(
-                        spacing=8,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[amount_input, date_btn],
-                    ),
-                    income_section,
-                    expense_section,
-                    notes_input,
-                    error_container,
-                    ft.Row(
-                        alignment=(
-                            ft.MainAxisAlignment.SPACE_BETWEEN
-                            if is_edit
-                            else ft.MainAxisAlignment.END
-                        ),
-                        controls=(
-                            [delete_button, save_button]
-                            if is_edit
-                            else [save_button]
-                        ),
-                    ),
-                ],
+                spacing=10 if is_mobile else 12,
+                controls=form_controls,
             ),
         )

@@ -11,7 +11,7 @@ class Config:
         default_factory=lambda: os.getenv("FLET_APP_STORAGE_DATA", os.getcwd())
     )
     report_url: str = "https://alisher-company.com/api/report"
-    app_version: str = "1.0.3"
+    app_version: str = "1.0.4"
 
 
 config = Config()

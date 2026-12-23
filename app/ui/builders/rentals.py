@@ -112,20 +112,8 @@ class RentalBuilder(Builder):
         fab = self.build_fab("/add_rental", localization.add_rental)
 
         if not cars_list:
-            empty_title = ft.AppBar(
-                leading=ft.Icon(
-                    icon=ft.Icons.KEY,
-                    size=40,
-                    color=ft.Colors.ON_SURFACE_VARIANT,
-                ),
-                title=ft.Text(
-                    localization.rentals,
-                    size=30,
-                    weight=ft.FontWeight.BOLD,
-                ),
-            )
             return self.build_not_data_view(
-                title=empty_title,
+                title=None,
                 icon=ft.Icon(
                     ft.Icons.KEY,
                     size=60,
@@ -300,7 +288,9 @@ class RentalBuilder(Builder):
                             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                             spacing=12,
                             controls=[
-                                ft.Icon(ft.Icons.KEY, size=54, color=ft.Colors.GREY_400),
+                                ft.Icon(
+                                    ft.Icons.KEY, size=54, color=ft.Colors.GREY_400
+                                ),
                                 ft.Text(
                                     empty_msg,
                                     size=16,
@@ -338,15 +328,25 @@ class RentalBuilder(Builder):
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_rentals_status_change,
             segments=[
-                ft.Segment(value="all", label=ft.Text(localization.all_items)),
+                ft.Segment(
+                    value="all",
+                    label=ft.Text(
+                        localization.all_items,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
                 ft.Segment(
                     value="active",
                     label=ft.Text(
                         localization.active_short
                         if is_mobile
-                        else localization.active_plural
+                        else localization.active_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
                     ),
                 ),
                 ft.Segment(
@@ -354,7 +354,9 @@ class RentalBuilder(Builder):
                     label=ft.Text(
                         localization.completed_short
                         if is_mobile
-                        else localization.completed_plural
+                        else localization.completed_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
                     ),
                 ),
                 ft.Segment(
@@ -362,7 +364,9 @@ class RentalBuilder(Builder):
                     label=ft.Text(
                         localization.cancelled_short
                         if is_mobile
-                        else localization.cancelled_plural
+                        else localization.cancelled_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
                     ),
                 ),
             ],
@@ -371,10 +375,14 @@ class RentalBuilder(Builder):
         render_rentals_list_page()
 
         list_content = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+            padding=ft.Padding.symmetric(
+                horizontal=4 if is_mobile else 12,
+                vertical=4 if is_mobile else 8,
+            ),
             expand=True,
             content=ft.Column(
-                spacing=10,
+                spacing=6 if is_mobile else 10,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 expand=True,
                 controls=[
                     rentals_search_field,
@@ -413,6 +421,7 @@ class RentalBuilder(Builder):
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_view_mode_change,
             segments=[
                 ft.Segment(
@@ -428,32 +437,30 @@ class RentalBuilder(Builder):
             ],
         )
 
-        title = ft.AppBar(
-            leading=ft.Icon(
-                icon=ft.Icons.KEY,
-                size=32,
-                color=ft.Colors.ON_SURFACE_VARIANT,
+        top_controls_bar = ft.Container(
+            padding=ft.Padding.symmetric(
+                horizontal=4 if is_mobile else 12,
+                vertical=4,
             ),
-            title=ft.Text(
-                localization.rentals,
-                size=24 if is_mobile else 28,
-                weight=ft.FontWeight.BOLD,
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[today_button, mode_toggle],
             ),
-            actions=[
-                today_button,
-                ft.Container(
-                    content=mode_toggle,
-                    padding=ft.Padding.only(right=8),
-                ),
-            ],
         )
 
         return ft.View(
             route="/rentals",
-            appbar=title,
+            padding=0 if is_mobile else 10,
             navigation_bar=self.get_nav_bar(0),
             data="custom_scroll",
-            controls=[body_container],
+            controls=[
+                ft.Column(
+                    expand=True,
+                    spacing=0,
+                    controls=[top_controls_bar, body_container],
+                )
+            ],
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.END_FLOAT,
         )
@@ -1318,7 +1325,8 @@ class RentalBuilder(Builder):
                     ],
                     spacing=15,
                 ),
-            )
+            ),
+            margin=ft.Margin.only(top=0),
         )
 
         # ---- Кликабельная карточка водителя ----
@@ -1527,7 +1535,7 @@ class RentalBuilder(Builder):
             self.page.show_dialog(delete_dialog)
 
         delete_button = ft.Button(
-            localization.delete_rental_tooltip,
+            localization.delete,
             icon=ft.Icons.DELETE,
             bgcolor=ft.Colors.RED_500,
             color=ft.Colors.WHITE,
@@ -1546,12 +1554,9 @@ class RentalBuilder(Builder):
                 tenant_card,
                 finance_card,
                 notes_block,
-                ft.Row(
-                    [add_payment_button, delete_button],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                ),
             ],
             spacing=15,
+            margin=ft.Margin.only(top=0),
         )
 
         async def handle_back(e: ft.ControlEvent) -> None:
@@ -1568,6 +1573,11 @@ class RentalBuilder(Builder):
                     leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=handle_back),
                 ),
                 ft.Container(content=content, padding=20),
+                ft.Row(
+                    [add_payment_button, delete_button],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    margin=ft.Margin.only(left=5, right=5, bottom=10, top=5),
+                ),
             ],
         )
 

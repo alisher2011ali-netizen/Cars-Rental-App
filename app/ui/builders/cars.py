@@ -67,22 +67,10 @@ class CarBuilder(Builder):
             cars_list = list(db.scalars(stmt).unique().all())
 
         fab = self.build_fab("/add_car", localization.add_car)
-        title = ft.AppBar(
-            leading=ft.Icon(
-                icon=ft.Icons.DIRECTIONS_CAR,
-                size=40,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-            ),
-            title=ft.Text(
-                f"{localization.cars}",
-                size=30,
-                weight=ft.FontWeight.BOLD,
-            ),
-        )
 
         if not cars_list:
             return self.build_not_data_view(
-                title=title,
+                title=None,
                 icon=ft.Icon(
                     ft.Icons.DIRECTIONS_CAR,
                     size=60,
@@ -103,10 +91,12 @@ class CarBuilder(Builder):
         cars_grid = ft.GridView(
             expand=True,
             runs_count=2 if is_mobile else 4,
-            child_aspect_ratio=0.85 if is_mobile else 0.95,
-            spacing=10 if is_mobile else 14,
-            run_spacing=10 if is_mobile else 14,
-            padding=12 if is_mobile else 16,
+            child_aspect_ratio=0.82 if is_mobile else 0.95,
+            spacing=6 if is_mobile else 14,
+            run_spacing=6 if is_mobile else 14,
+            padding=(
+                ft.Padding.symmetric(horizontal=4, vertical=4) if is_mobile else 16
+            ),
             controls=[],
         )
         empty_filter_box = ft.Container(
@@ -172,6 +162,7 @@ class CarBuilder(Builder):
             allow_empty_selection=False,
             allow_multiple_selection=False,
             show_selected_icon=False,
+            style=self.compact_segment_style(is_mobile),
             on_change=on_status_change,
             segments=[
                 ft.Segment(
@@ -179,7 +170,9 @@ class CarBuilder(Builder):
                     label=ft.Text(
                         localization.active_short
                         if is_mobile
-                        else localization.active_plural
+                        else localization.active_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
                     ),
                 ),
                 ft.Segment(
@@ -187,31 +180,48 @@ class CarBuilder(Builder):
                     label=ft.Text(
                         localization.available_short
                         if is_mobile
-                        else localization.available_plural
+                        else localization.available_plural,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
                     ),
                 ),
-                ft.Segment(value="rented", label=ft.Text(localization.in_rental)),
-                ft.Segment(value="archived", label=ft.Text(localization.archive)),
+                ft.Segment(
+                    value="rented",
+                    label=ft.Text(
+                        localization.in_rental,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
+                ft.Segment(
+                    value="archived",
+                    label=ft.Text(
+                        localization.archive,
+                        size=12 if is_mobile else None,
+                        max_lines=1,
+                    ),
+                ),
             ],
         )
 
         render_cars()
 
         filter_header = ft.Container(
-            padding=ft.Padding.only(
-                left=12 if is_mobile else 16,
-                right=12 if is_mobile else 16,
-                top=10,
+            padding=(
+                ft.Padding.only(left=4, right=4, top=6)
+                if is_mobile
+                else ft.Padding.only(left=16, right=16, top=10)
             ),
             content=ft.Column(
-                spacing=8,
+                spacing=6 if is_mobile else 8,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 controls=[search_field, status_filter],
             ),
         )
 
         return ft.View(
             route="/cars",
-            appbar=title,
+            padding=0 if is_mobile else 10,
             navigation_bar=self.get_nav_bar(1),
             data="custom_scroll",
             controls=[
@@ -816,7 +826,7 @@ class CarBuilder(Builder):
                 switch_to_view_mode(None)
 
         edit_button = ft.Button(
-            ft.Text(localization.edit), icon=ft.Icons.EDIT, on_click=toggle_edit_mode
+            icon=ft.Icons.EDIT, on_click=toggle_edit_mode, tooltip=localization.edit
         )
 
         saved_notes = (car.notes or "").strip()

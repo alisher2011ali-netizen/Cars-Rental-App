@@ -266,18 +266,7 @@ class SettingsBuilder(Builder):
             ),
         )
 
-        title = ft.AppBar(
-            leading=ft.Icon(
-                icon=ft.Icons.SETTINGS,
-                size=32,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-            ),
-            title=ft.Text(
-                localization.settings,
-                size=26,
-                weight=ft.FontWeight.BOLD,
-            ),
-        )
+        is_mobile = (self.page.width or 1024) < 768
 
         footer = ft.Text(
             f"{localization.app_name} • v{config.app_version}",
@@ -695,7 +684,7 @@ class SettingsBuilder(Builder):
 
         return ft.View(
             route="/settings",
-            appbar=title,
+            padding=0 if is_mobile else 10,
             navigation_bar=self.get_nav_bar(4),
             data="custom_scroll",
             controls=[tabs],

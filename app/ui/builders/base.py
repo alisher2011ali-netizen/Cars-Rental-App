@@ -34,6 +34,18 @@ class Builder:
         self.connector = Connector()
         self.current_image_indices = {}
 
+    @staticmethod
+    def compact_segment_style(is_mobile: bool) -> ft.ButtonStyle:
+        """Return a compact SegmentedButton style with minimal corner rounding."""
+        return ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=6 if is_mobile else 8),
+            padding=(
+                ft.Padding.symmetric(horizontal=4, vertical=4)
+                if is_mobile
+                else ft.Padding.symmetric(horizontal=10, vertical=6)
+            ),
+        )
+
     red_border = ft.OutlineInputBorder(side=ft.BorderSide(color=ft.Colors.RED))
     black_border = ft.OutlineInputBorder(side=ft.BorderSide(color=ft.Colors.BLACK))
 
@@ -147,7 +159,7 @@ class Builder:
                     fit=ft.BoxFit.COVER,
                 ),
                 expand=True,
-                border_radius=8,
+                border_radius=0 if is_mobile else 8,
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             )
 
@@ -187,7 +199,7 @@ class Builder:
                 expand=True,
                 bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
                 alignment=ft.Alignment.CENTER,
-                border_radius=8,
+                border_radius=0 if is_mobile else 8,
             )
             image_with_swipe = ft.GestureDetector(
                 content=image_container,
@@ -199,25 +211,32 @@ class Builder:
                 size=11 if is_mobile else 12,
             )
 
+        card_header = ft.Row(
+            [
+                ft.Text(
+                    car.name,
+                    size=13 if is_mobile else 16,
+                    weight=ft.FontWeight.BOLD,
+                    color=ft.Colors.ON_SURFACE,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    expand=True,
+                ),
+                plate_badge,
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=4 if is_mobile else 6,
+        )
+
         return ft.Container(
             content=ft.Column(
                 [
-                    ft.Row(
-                        [
-                            ft.Text(
-                                car.name,
-                                size=14 if is_mobile else 16,
-                                weight=ft.FontWeight.BOLD,
-                                color=ft.Colors.ON_SURFACE,
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                                expand=True,
-                            ),
-                            plate_badge,
-                        ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=6,
+                    ft.Container(
+                        content=card_header,
+                        padding=(
+                            ft.Padding.symmetric(horizontal=6) if is_mobile else None
+                        ),
                     ),
                     image_with_swipe,
                     ft.Row(
@@ -225,11 +244,14 @@ class Builder:
                         alignment=ft.MainAxisAlignment.CENTER,
                     ),
                 ],
-                spacing=6 if is_mobile else 8,
+                spacing=4 if is_mobile else 8,
                 expand=True,
             ),
-            padding=10 if is_mobile else 12,
-            border_radius=12,
+            padding=(
+                ft.Padding.only(top=6, bottom=4) if is_mobile else 12
+            ),
+            border_radius=8 if is_mobile else 12,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             bgcolor=ft.Colors.SURFACE_CONTAINER,
             on_click=go_to_details,
         )
@@ -694,7 +716,7 @@ class Builder:
 
     def build_not_data_view(
         self,
-        title: ft.Control,
+        title: ft.Control | None,
         icon: ft.Icon,
         text: str,
         button_text: str,
@@ -704,41 +726,36 @@ class Builder:
         fab: ft.FloatingActionButton,
     ) -> ft.View:
         """Build an empty-state view."""
+        empty_box = ft.Container(
+            content=ft.Column(
+                [
+                    icon,
+                    ft.Text(
+                        text,
+                        size=18,
+                        weight=ft.FontWeight.BOLD,
+                        color=ft.Colors.ON_SURFACE_VARIANT,
+                        align=ft.Alignment.CENTER,
+                    ),
+                    ft.TextButton(
+                        button_text,
+                        icon=ft.Icons.ADD,
+                        on_click=lambda _: self.page.navigate(button_route),
+                        align=ft.Alignment.CENTER,
+                    ),
+                ],
+            ),
+            padding=40,
+            alignment=ft.Alignment.CENTER,
+        )
+        col_controls = [title, empty_box] if title is not None else [empty_box]
 
         return ft.View(
             route=route,
             navigation_bar=self.get_nav_bar(nav_bar_idx),
             controls=[
                 ft.Container(
-                    content=ft.Column(
-                        [
-                            title,
-                            ft.Container(
-                                content=ft.Column(
-                                    [
-                                        icon,
-                                        ft.Text(
-                                            text,
-                                            size=18,
-                                            weight=ft.FontWeight.BOLD,
-                                            color=ft.Colors.ON_SURFACE_VARIANT,
-                                            align=ft.Alignment.CENTER,
-                                        ),
-                                        ft.TextButton(
-                                            button_text,
-                                            icon=ft.Icons.ADD,
-                                            on_click=lambda _: self.page.navigate(
-                                                button_route
-                                            ),
-                                            align=ft.Alignment.CENTER,
-                                        ),
-                                    ],
-                                ),
-                                padding=40,
-                                alignment=ft.Alignment.CENTER,
-                            ),
-                        ]
-                    ),
+                    content=ft.Column(col_controls),
                     alignment=ft.Alignment.CENTER,
                 ),
             ],
@@ -789,6 +806,7 @@ class Builder:
         async def go_to_details(e):
             await self.page.push_route(f"/tenants/{tenant.id}")
 
+        is_mobile = (self.page.width or 1024) < 768
         return ft.Container(
             content=ft.Row(
                 controls=[
@@ -833,11 +851,19 @@ class Builder:
                 ],
                 alignment=ft.MainAxisAlignment.START,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=12,
+                spacing=10 if is_mobile else 12,
             ),
-            margin=ft.Margin.symmetric(horizontal=5, vertical=4),
-            padding=12,
-            border_radius=12,
+            margin=(
+                ft.Margin.symmetric(horizontal=0, vertical=3)
+                if is_mobile
+                else ft.Margin.symmetric(horizontal=5, vertical=4)
+            ),
+            padding=(
+                ft.Padding.symmetric(horizontal=10, vertical=10)
+                if is_mobile
+                else 12
+            ),
+            border_radius=10 if is_mobile else 12,
             bgcolor=ft.Colors.SURFACE_CONTAINER,
             on_click=go_to_details,
         )

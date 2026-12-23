@@ -9,6 +9,7 @@ images/
 Plan.txt
 *.zip
 demo/
+info/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
